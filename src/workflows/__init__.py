@@ -1,5 +1,6 @@
 """One checkpointed LangGraph invocation per CookMate user event."""
 
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
@@ -14,7 +15,6 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
-from pydantic import ValidationError
 
 from src.config import settings
 from src.retrieval.catalog import RecipeCatalog
@@ -27,7 +27,7 @@ from src.schemas.state import (
 )
 from src.workflows.customization import customize
 from src.workflows.discovery import discover
-from src.workflows.events import CookingContext, cook, validate_event
+from src.workflows.events import CookingContext, EventError, cook, validate_event
 from src.workflows.state import render_response
 
 
@@ -64,6 +64,18 @@ def build_session_graph(
                     "response": {"type": "text", "message": "Session closed."},
                 }
                 result["response"] = render_response(result)
+            elif name == "submit_feedback":
+                validate_event(current, request)
+                result = {
+                    **current,
+                    **event.model_dump(),
+                    "feedback": payload,
+                    "response": {
+                        "type": "text",
+                        "message": "Thanks for cooking with me and sharing your feedback!",
+                    },
+                }
+                result["response"] = render_response(result)
             elif current["phase"] == DISCOVERY:
                 result = discover(current, name, catalog=catalog, **payload)
             elif current["phase"] == COOK or name == "start_cooking":
@@ -78,12 +90,13 @@ def build_session_graph(
             else:
                 result = customize(current, name, catalog=catalog, **payload)
         except (ValueError, ConnectionError, httpx.HTTPError, ollama.ResponseError) as exc:
-            if isinstance(exc, ValidationError):
-                message = exc.errors(include_input=False)[0]["msg"]
+            logging.getLogger(__name__).debug("CookMate event failed", exc_info=exc)
+            if isinstance(exc, EventError):
+                message = str(exc)
             elif isinstance(exc, ValueError):
-                message = str(exc) or "That event could not be processed."
+                message = "I couldn’t process that request. Try rephrasing it or choose an available action."
             else:
-                message = "Model service unavailable. Check Ollama and retry."
+                message = "Cooking help is temporarily unavailable. Your progress is unchanged."
             result = {
                 **current,
                 "event": request.get("event"),

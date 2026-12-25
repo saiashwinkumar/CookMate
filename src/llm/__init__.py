@@ -1,0 +1,1 @@
+"""CookMate model generation."""

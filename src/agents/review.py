@@ -6,14 +6,19 @@ import re
 from collections.abc import Sequence
 from copy import deepcopy
 
-import ollama
 from qdrant_client import QdrantClient
 
 from cookmate_schema import StructuredRecipe
 from src.agents.grounding import _has_amount, _resolve_operations
 from src.config import settings
 from src.ingestion.extraction import extract_recipe
-from src.prompts.generation import COOKING_INTENT, COOKING_QUESTION, COOKING_RECOVERY
+from src.llm.client import chat
+from src.prompts.generation import (
+    COOKING_INTENT,
+    COOKING_QUESTION,
+    COOKING_RECOVERY,
+    REVIEW_INTENT,
+)
 from src.prompts.review import (
     AMOUNT_PROMPT,
     CLARIFICATION_EXAMPLE,
@@ -24,6 +29,7 @@ from src.prompts.review import (
 from src.retrieval.qdrant import search_recipes
 from src.schemas.cooking import CookingAnswer, CookingIntent, RecoveryAssessment
 from src.schemas.review import AgentDecision, AgentState, _ReviewReply
+from src.skills import conversational_response, cooking_skill
 from src.tools.summary import _recipe_key
 
 
@@ -93,7 +99,7 @@ class AgentTools:
             raise ValueError("Choose a recipe list or a search client.")
         self.recipes = recipes
         self.db = db
-        self.model = model or settings.LLM_MODEL
+        self.model = model
 
     def recommend(self, query: str, seen: list[int | str]) -> tuple[int | str, StructuredRecipe]:
         if self.db is None:
@@ -105,11 +111,12 @@ class AgentTools:
         hits = search_recipes(self.db, query, limit=len(seen) + 1)
         for hit in hits:
             if hit.id not in seen and hit.payload and hit.payload.get("text"):
-                return hit.id, extract_recipe(hit.payload, model=self.model)
+                return hit.id, extract_recipe(hit.payload)
         raise ValueError("No further recipe was found. Try changing the search preferences.")
 
     def _chat(self, instructions: str, data: dict, schema: dict | None = None) -> str:
-        reply = ollama.chat(
+        reply = chat(
+            task=(schema or {}).get("title", "recipe_review"),
             model=self.model,
             think=settings.LLM_THINK,
             stream=False,
@@ -125,10 +132,22 @@ class AgentTools:
             raise ValueError("The model returned an empty response.")
         return text
 
-    def interpret(self, state: AgentState, message: str) -> _ReviewReply:
+    def interpret(
+        self, state: AgentState, message: str, *, context: dict | None = None
+    ) -> _ReviewReply:
         schema = _ReviewReply.model_json_schema()
         # Only an explicit reply to a missing-baseline question may supply this value.
         schema["$defs"]["ScaleServings"]["properties"].pop("base_servings", None)
+        if context is not None:
+            guidance = (
+                FINAL_AMOUNT_PROMPT
+                if (context["pending_request"] or {}).get("needs_final_amount")
+                else AMOUNT_PROMPT
+            )
+            raw = self._chat(
+                REVIEW_INTENT + guidance + "\n" + conversational_response(), context, schema
+            )
+            return _ReviewReply.model_validate_json(raw)
         context = _review_context(state, message)
         decision = schema["$defs"]["AgentDecision"]
         decision["required"] = list(decision["properties"])
@@ -156,16 +175,21 @@ class AgentTools:
         raw = self._chat(prompt, context, schema)
         return _ReviewReply.model_validate_json(raw)
 
-    def cooking_intent(self, message: str) -> str:
-        """Route free text without giving the model access to cooking actions."""
-        raw = self._chat(COOKING_INTENT, {"message": message}, CookingIntent.model_json_schema())
-        return CookingIntent.model_validate_json(raw).intent
+    def cooking_intent(self, context: dict) -> CookingIntent:
+        """Classify and answer routine questions in one generation."""
+        raw = self._chat(
+            COOKING_INTENT + cooking_skill("cooking_guidance") + conversational_response(),
+            context,
+            CookingIntent.model_json_schema(),
+        )
+        return CookingIntent.model_validate_json(raw)
 
     def cooking_guidance(self, context: dict, *, recovery: bool) -> dict:
         """Generate a contextual reply restricted to the retrieved source IDs."""
         model = RecoveryAssessment if recovery else CookingAnswer
         prompt = COOKING_RECOVERY if recovery else COOKING_QUESTION
-        raw = self._chat(prompt, context, model.model_json_schema())
+        prompt += cooking_skill("cooking_recovery" if recovery else "cooking_guidance")
+        raw = self._chat(prompt + conversational_response(), context, model.model_json_schema())
         result = model.model_validate_json(raw).model_dump()
         numbers = result.pop("source_numbers")
         sources = context["sources"]
@@ -215,7 +239,9 @@ def _command(message: str) -> str:
     return " ".join(message.casefold().split()).rstrip(".!").removeprefix("please ")
 
 
-def _route_review(state: AgentState, message: str, tools: AgentTools) -> _ReviewReply:
+def _route_review(
+    state: AgentState, message: str, tools: AgentTools, *, context: dict | None = None
+) -> _ReviewReply:
     if state["status"] not in {"reviewing", "awaiting_clarification"}:
         raise ValueError("Start a recipe review first.")
     if not isinstance(message, str) or not message.strip():
@@ -240,6 +266,19 @@ def _route_review(state: AgentState, message: str, tools: AgentTools) -> _Review
         return _simple_reply(commands[command])
 
     message = message.strip()
+    if context is not None:
+        reply = tools.interpret(state, message, context=context)
+        if reply.decision.intent in {"approve_recipe", "end_session"}:
+            return _ReviewReply(
+                decision=AgentDecision(intent="ask_question", requires_clarification=False),
+                answer="Choose Accept recipe to continue or Exit to close the session.",
+            )
+        if (
+            reply.decision.intent in {"modify_recipe", "clarify"}
+            and not context["pending_proposal"]
+        ):
+            return _ReviewReply(decision=_resolve_operations(state, message, reply.decision))
+        return reply
     reply = tools.interpret(state, message)
     intent = reply.decision.intent
     if intent == "ask_question":

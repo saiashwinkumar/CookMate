@@ -2,7 +2,14 @@
 
 from typing import Annotated, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    field_validator,
+    model_validator,
+)
 
 from src.schemas.state import SessionPhase
 
@@ -51,6 +58,10 @@ class Proposal(Payload):
 
 
 class Servings(Payload):
+    servings: Count
+
+
+class ServingBaseline(RecipeRef):
     servings: Count
 
 
@@ -107,6 +118,7 @@ RULES = {
     "reject_proposal": (Proposal, {REVIEW, COOK}, None),
     "back_to_review": (Payload, PREP - {REVIEW}, REVIEW),
     "accept_recipe": (Payload, {REVIEW}, SERVINGS),
+    "confirm_serving_baseline": (ServingBaseline, {SERVINGS}, None),
     "set_servings": (Servings, {SERVINGS, FINAL}, FINAL),
     "convert_unit": (UnitChange, {FINAL}, None),
     "confirm_checklist": (RecipeRef, {FINAL}, None),

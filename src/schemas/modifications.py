@@ -164,6 +164,16 @@ class ModificationPlan(RecipeSchemaModel):
         return self
 
 
+AdaptationFailure = Literal[
+    "technical",
+    "missing_information",
+    "safety",
+    "identity",
+    "feasibility",
+    "cooking_progress",
+]
+
+
 IngredientRole = Literal[
     "identity_defining",
     "structurally_essential",
@@ -195,14 +205,24 @@ class ReplacementOption(RecipeSchemaModel):
     preparation: str | None = None
     quantity: str | None = None
     unit: str | None = None
+    equivalent_form: bool = False
+    use_existing: bool = False
+    quantity_estimated: bool = False
 
 
-class IngredientChange(RecipeSchemaModel):
-    """Contextual role and the specific operation proposed for one item."""
+class IngredientAssessment(RecipeSchemaModel):
+    """One ingredient's importance and its possibly overlapping culinary functions."""
 
     ingredient: str
     primary_role: IngredientRole
-    functional_roles: list[str]
+    functional_roles: list[str] = Field(
+        description="Functions in this dish, such as binding, thickening, leavening, moisture, fat, flavour, aroma, texture, colour, garnishing and preparation.",
+    )
+
+
+class IngredientChange(IngredientAssessment):
+    """Contextual role and the specific operation proposed for one item."""
+
     action: Literal["omit", "substitute", "add_ingredient", "adjust_quantity", "modify_preparation"]
     can_omit: bool = False
     replacement_required: bool = False
@@ -210,6 +230,8 @@ class IngredientChange(RecipeSchemaModel):
     preparation: str | None = None
     quantity: str | None = None
     unit: str | None = None
+
+    quantity_estimated: bool = False
 
     @model_validator(mode="after")
     def compatible_change(self):
@@ -219,6 +241,21 @@ class IngredientChange(RecipeSchemaModel):
             raise ValueError("Specify a supported final quantity.")
         if self.action == "modify_preparation" and not self.preparation:
             raise ValueError("Specify the new preparation.")
+        return self
+
+
+class CompoundReplacement(RecipeSchemaModel):
+    """One coordinated swap where the original and replacement counts can differ."""
+
+    originals: list[IngredientAssessment] = Field(min_length=1)
+    replacements: list[ReplacementOption] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def compound_swap(self):
+        if len(self.originals) == len(self.replacements) == 1:
+            raise ValueError("Use an ingredient substitution for a one-to-one swap.")
+        if any(part.equivalent_form for part in self.replacements):
+            raise ValueError("A compound replacement is not a single equivalent preparation.")
         return self
 
 
@@ -237,17 +274,32 @@ class ExpectedImpact(RecipeSchemaModel):
     appearance: str | None = None
 
 
+class AdaptationObjective(RecipeSchemaModel):
+    """What the cook wants to achieve and what would benefit from a reference."""
+
+    goal: str
+    focus: list[str] = Field(default_factory=list, max_length=6)
+    step_ids: list[int] = Field(default_factory=list, max_length=10)
+    current_method: str | None = None
+    proposed_method: str | None = None
+    lookup: Literal["none", "culinary", "recipes", "both"] = "none"
+    lookup_question: str | None = None
+
+
 class AdaptationDecision(RecipeSchemaModel):
     """One combined proposal. The model never provides executable code or approval."""
 
     recommended_action: AdaptationAction
     user_explanation: str
+    objective: AdaptationObjective | None = None
     changes: list[IngredientChange] = Field(default_factory=list)
     instruction_changes: list[StepRevision] = Field(default_factory=list)
+    compound_replacements: list[CompoundReplacement] = Field(default_factory=list)
     expected_impact: ExpectedImpact | None = None
     preserves_dish_identity: bool = True
     variation_name: str | None = None
     clarification_question: str | None = None
+    failure_reason: AdaptationFailure | None = None
     evidence_references: list[int] = Field(default_factory=list)
     uncertainty: Literal["low", "medium", "high"]
     equipment_required: list[str] = Field(default_factory=list)
@@ -266,6 +318,7 @@ class AdaptationDecision(RecipeSchemaModel):
                 **data,
                 "changes": [],
                 "instruction_changes": [],
+                "compound_replacements": [],
                 "equipment_required": [],
                 "equipment_removed": [],
             }
@@ -281,6 +334,8 @@ class AdaptationDecision(RecipeSchemaModel):
             "suggest_alternative_recipe",
         }:
             return self
+        if self.failure_reason is not None:
+            raise ValueError("Only a non-executable decision can have a failure reason.")
         blocked = [
             c
             for c in self.changes
@@ -296,13 +351,47 @@ class AdaptationDecision(RecipeSchemaModel):
                 else f"The recipe needs something to do the job of {names}."
             )
             self.clarification_question = "What alternatives do you have available?"
+            self.failure_reason = (
+                "identity"
+                if not self.preserves_dish_identity
+                or any(c.primary_role == "identity_defining" for c in blocked)
+                else "feasibility"
+            )
             self.instruction_changes = []
+            self.compound_replacements = []
             return self
+        if (
+            self.recommended_action == "suggest_variation"
+            and self.changes
+            and not self.compound_replacements
+            and not self.equipment_removed
+            and not self.equipment_required
+            and all(
+                c.action == "omit"
+                and c.primary_role in {"flavour_enhancing", "optional", "adjustable"}
+                for c in self.changes
+            )
+            and all(
+                r.dependencies is None and r.duration_minutes is None
+                for r in self.instruction_changes
+            )
+        ):
+            self.recommended_action = "omit"
+            self.preserves_dish_identity = True
+            self.variation_name = None
+            names = ", ".join(change.ingredient for change in self.changes)
+            self.user_explanation = f"You can leave out {names} and keep the same dish."
         if not self.preserves_dish_identity and self.recommended_action != "suggest_variation":
             raise ValueError("Explain the change of dish before offering an alternative.")
         if self.recommended_action == "suggest_variation" and not self.variation_name:
             raise ValueError("Give the proposed variation a distinct name.")
-        if not self.changes and not self.instruction_changes:
+        if not (
+            self.changes
+            or self.compound_replacements
+            or self.instruction_changes
+            or self.equipment_required
+            or self.equipment_removed
+        ):
             raise ValueError("No executable change was supplied.")
         if self.recommended_action in {
             "omit",
@@ -310,6 +399,22 @@ class AdaptationDecision(RecipeSchemaModel):
             "adjust_quantity",
             "add_ingredient",
             "modify_preparation",
-        } and not any(c.action == self.recommended_action for c in self.changes):
+        } and not (
+            any(c.action == self.recommended_action for c in self.changes)
+            or self.recommended_action == "substitute"
+            and self.compound_replacements
+        ):
             raise ValueError("The proposed changes do not match the recommendation.")
         return self
+
+
+class ConsistencyResolution(RecipeSchemaModel):
+    """Whether a suspected conflict is real, limited to the presented issue ID."""
+
+    issue_id: int = Field(gt=0)
+    conflict: bool
+    reason: str
+
+
+class ConsistencyReview(RecipeSchemaModel):
+    resolutions: list[ConsistencyResolution]

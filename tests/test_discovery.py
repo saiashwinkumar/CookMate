@@ -48,7 +48,7 @@ def test_discovery():
         criteria = RecipeSearchCriteria(semantic_query=query)
         with (
             patch.object(
-                ollama, "chat", return_value={"message": {"content": criteria.model_dump_json()}}
+                ollama.Client, "chat", return_value={"message": {"content": criteria.model_dump_json()}}
             ),
             patch.object(
                 ollama, "embed", return_value={"embeddings": [recipe_vectors[target].tolist()]}
@@ -78,7 +78,7 @@ def test_discovery():
         )
         with (
             patch.object(
-                ollama, "chat", return_value={"message": {"content": missing.model_dump_json()}}
+                ollama.Client, "chat", return_value={"message": {"content": missing.model_dump_json()}}
             ),
             patch.object(ollama, "embed") as embed,
         ):

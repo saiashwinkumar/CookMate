@@ -16,7 +16,7 @@ from src.tools.ingredients import (
     _name_index,
     get_affected_steps,
 )
-from src.tools.validation import _validated_change
+from src.tools.validation import AdaptationIssue, _validated_change
 from src.utils.text import _key, _numeric_text, _words
 
 
@@ -271,6 +271,50 @@ class StaleIngredientReference(ValueError):
         super().__init__(f"Step {step_id} still mentions an unavailable ingredient.")
 
 
+def _independent_prep(recipe, first, second) -> bool:
+    """Only simple prep on separate, explicitly linked ingredients is reorderable."""
+    pattern = r"^(?:chop|slice|dice|mince|grate|peel|rinse|wash|measure|trim)\b[^.;]*\.?$"
+    ids = {first.step_id, second.step_id}
+    return bool(
+        first.ingredient_ids
+        and second.ingredient_ids
+        and not set(first.ingredient_ids).intersection(second.ingredient_ids)
+        and all(
+            re.fullmatch(pattern, step.action, re.I)
+            and not re.search(
+                r"\b(?:and|then|after|before|until|hot|heat|cooked|raw|chicken|poultry|meat|fish)\b",
+                step.action,
+                re.I,
+            )
+            for step in (first, second)
+        )
+        and not any(c.step_id in ids for c in recipe.cooking_conditions)
+    )
+
+
+def _prerequisites(recipe) -> dict[int, set[int]]:
+    dependencies = {step.step_id: step.dependencies for step in recipe.instructions}
+    prerequisites = {}
+    for step_id in TopologicalSorter(dependencies).static_order():
+        prerequisites[step_id] = set(dependencies[step_id]).union(
+            *(prerequisites[parent] for parent in dependencies[step_id])
+        )
+    return prerequisites
+
+
+def _preserve_downstream_dependencies(before, after) -> None:
+    """Removing a prep edge must not release later tasks before their inputs are ready."""
+    previous = _prerequisites(before)
+    revised = _prerequisites(after)
+    old_steps = {step.step_id: step for step in before.instructions}
+    for child, ancestors in revised.items():
+        for parent in (previous[child] & revised.keys()) - ancestors:
+            if not _independent_prep(before, old_steps[parent], old_steps[child]):
+                raise AdaptationIssue(
+                    "technical", f"Step {child} still needs step {parent} before it can start."
+                )
+
+
 def adapt_recipe(recipe: StructuredRecipe, plan: AdaptationDecision) -> StructuredRecipe:
     """Stage a complete revision on a copy. Never apply a partial plan to the source."""
     if plan.recommended_action in {
@@ -290,6 +334,84 @@ def adapt_recipe(recipe: StructuredRecipe, plan: AdaptationDecision) -> Structur
     targeted, removed, must_use = set(), set(), set()
     old_index = _name_index(recipe)
     timed_change = False
+    reordered = False
+    original_steps = {item.step_id: item for item in recipe.instructions}
+    removed_equipment = {_key(name) for name in plan.equipment_removed}
+    required_equipment = {_key(name) for name in plan.equipment_required}
+    if removed_equipment & required_equipment:
+        raise AdaptationIssue(
+            "technical", "A piece of equipment cannot be both removed and required."
+        )
+
+    def remove_original(before):
+        pos = recipe.ingredients.index(before)
+        if pos in targeted:
+            raise ValueError(f"Conflicting changes for {before.name}.")
+        targeted.add(pos)
+        removed.add(pos)
+        item = _ingredient(changed, before.name)
+        changed.ingredients.remove(item)
+        impact = get_affected_steps(recipe, before)
+        direct = set(impact["direct_step_ids"] + impact["review_step_ids"])
+        for sid in direct:
+            step = steps[sid]
+            if step.ingredient_ids is not None:
+                step.ingredient_ids = [i for i in step.ingredient_ids if i != item.ingredient_id]
+        return direct
+
+    def add_replacement(part):
+        nonlocal next_id
+        matches = [item for item in changed.ingredients if _key(item.name) == _key(part.name)]
+        if part.use_existing:
+            if len(matches) != 1 or not part.quantity:
+                raise AdaptationIssue(
+                    "missing_information",
+                    f"Using existing {part.name} requires its final total.",
+                    f"What total amount of {part.name} should this batch use?",
+                )
+            item = matches[0]
+            before = _ingredient(recipe, item.name)
+            pos = recipe.ingredients.index(before)
+            if pos in targeted:
+                raise ValueError(f"Conflicting changes for {item.name}.")
+            targeted.add(pos)
+            impact = get_affected_steps(recipe, before)
+            direct = set(impact["direct_step_ids"] + impact["review_step_ids"])
+            if direct - revisions.keys():
+                raise ValueError(
+                    f"Allocate the updated total of {item.name} in all affected steps."
+                )
+            if part.unit and item.unit and _key(part.unit) != _key(item.unit):
+                raise ValueError("Use the original unit for the existing replacement ingredient.")
+            item.quantity = part.quantity
+            item.unit = part.unit or item.unit
+            if part.preparation:
+                item.preparation_state = part.preparation
+        else:
+            if matches:
+                raise ValueError(f"{part.name} is already in the recipe. Give one combined total.")
+            changed.ingredients.append(
+                RecipeIngredient(
+                    ingredient_id=next_id,
+                    name=part.name,
+                    quantity=part.quantity,
+                    unit=part.unit,
+                    preparation_state=part.preparation,
+                    optionality=None,
+                )
+            )
+            next_id += 1
+        must_use.add(_key(part.name))
+
+    for group in plan.compound_replacements:
+        direct = set()
+        for original in group.originals:
+            direct.update(remove_original(_ingredient(recipe, original.ingredient)))
+        if direct - revisions.keys():
+            raise StaleIngredientReference(min(direct - revisions.keys()))
+        for part in group.replacements:
+            add_replacement(part)
+
     for edit in plan.changes:
         if edit.action == "add_ingredient":
             item = RecipeIngredient(
@@ -306,22 +428,20 @@ def adapt_recipe(recipe: StructuredRecipe, plan: AdaptationDecision) -> Structur
             continue
         before = _ingredient(recipe, edit.ingredient)
         pos = recipe.ingredients.index(before)
+        if edit.action == "omit" or (edit.replacement and edit.replacement.use_existing):
+            direct = remove_original(before)
+            if edit.replacement:
+                if direct - revisions.keys():
+                    raise StaleIngredientReference(min(direct - revisions.keys()))
+                add_replacement(edit.replacement)
+            continue
         if pos in targeted:
             raise ValueError(f"Conflicting changes for {before.name}.")
         targeted.add(pos)
         item = _ingredient(changed, before.name)
         impact = get_affected_steps(recipe, before)
         direct = set(impact["direct_step_ids"] + impact["review_step_ids"])
-        if edit.action == "omit":
-            removed.add(pos)
-            changed.ingredients.remove(item)
-            for sid in direct:
-                step = steps[sid]
-                if step.ingredient_ids is not None:
-                    step.ingredient_ids = [
-                        i for i in step.ingredient_ids if i != item.ingredient_id
-                    ]
-        elif edit.action == "substitute":
+        if edit.action == "substitute":
             replacement = edit.replacement
             removed.add(pos)
             item.name, item.aliases = replacement.name, []
@@ -329,7 +449,7 @@ def adapt_recipe(recipe: StructuredRecipe, plan: AdaptationDecision) -> Structur
             item.preparation_state = replacement.preparation
             must_use.add(_key(item.name))
             if not direct <= revisions.keys():
-                raise StaleIngredientReference(next(iter(direct - revisions.keys())))
+                raise StaleIngredientReference(min(direct - revisions.keys()))
         elif edit.action == "modify_preparation":
             if not direct.intersection(revisions):
                 raise ValueError("Show how the new preparation changes the instructions.")
@@ -350,8 +470,11 @@ def adapt_recipe(recipe: StructuredRecipe, plan: AdaptationDecision) -> Structur
             raise ValueError("The equipment to remove is not in this recipe.")
         changed.equipment.remove(matches[0])
     for name in plan.equipment_required:
-        if not any(_key(i.name) == _key(name) for i in changed.equipment):
+        existing = next((item for item in changed.equipment if _key(item.name) == _key(name)), None)
+        if existing is None:
             changed.equipment.append(RecipeEquipment(name=name, necessity="required"))
+        else:
+            existing.necessity = "required"
 
     index = _name_index(changed)
     deleted = []
@@ -370,16 +493,25 @@ def adapt_recipe(recipe: StructuredRecipe, plan: AdaptationDecision) -> Structur
             ):
                 raise ValueError(f"Step {sid} still has work to do. Rewrite it instead.")
             if any(c.step_id == sid and c.temperature for c in recipe.cooking_conditions):
-                raise ValueError("A temperature-controlled step cannot be dropped.")
+                raise AdaptationIssue("safety", "A temperature-controlled step cannot be dropped.")
             deleted.append(step)
             continue
         if rev.dependencies is not None and rev.dependencies != step.dependencies:
-            if set(step.dependencies) - set(rev.dependencies):
-                raise ValueError(
-                    "Keep existing prerequisites. Removed steps are reconnected automatically."
+            removed_dependencies = set(step.dependencies) - set(rev.dependencies)
+            if removed_dependencies and (
+                rev.action != original_steps[sid].action
+                or not all(
+                    _independent_prep(recipe, original_steps[sid], original_steps[parent])
+                    for parent in removed_dependencies
+                )
+            ):
+                raise AdaptationIssue(
+                    "feasibility",
+                    "Keep prerequisites for dependent or unverified work.",
+                    "Which preparation tasks can you do separately?",
                 )
             step.dependencies = rev.dependencies.copy()
-            timed_change = True
+            timed_change = reordered = True
         if rev.duration_minutes is not None:
             step.duration = f"{rev.duration_minutes} minutes"
             timed_change = True
@@ -390,6 +522,22 @@ def adapt_recipe(recipe: StructuredRecipe, plan: AdaptationDecision) -> Structur
             target = _ingredient(changed, name)
             if target not in linked:
                 raise ValueError(f"Step {sid} must describe how to use {name}.")
+        if step.ingredient_ids is not None and linked:
+            explicitly_replaced = {
+                recipe.ingredients[pos].ingredient_id
+                for pos in _mentions(old_index, original_steps[sid].action)
+            } - {item.ingredient_id for item in linked}
+            still_used_in_conditions = {
+                changed.ingredients[pos].ingredient_id
+                for condition in changed.cooking_conditions
+                if condition.step_id == sid
+                for pos in _mentions(index, condition.completion_indicator)
+            }
+            step.ingredient_ids = [
+                key
+                for key in step.ingredient_ids
+                if key not in explicitly_replaced or key in still_used_in_conditions
+            ]
         for item in linked:
             must_use.discard(_key(item.name))
             if (
@@ -404,12 +552,14 @@ def adapt_recipe(recipe: StructuredRecipe, plan: AdaptationDecision) -> Structur
         _bypass(changed, step)
     if not changed.instructions:
         raise ValueError("At least one cooking step must remain.")
+    replacement_names = [edit.replacement.name for edit in plan.changes if edit.replacement] + [
+        part.name for group in plan.compound_replacements for part in group.replacements
+    ]
     for step in changed.instructions:
         # A replacement can share a word with the old name. Check remaining text.
         text = step.action
-        for edit in plan.changes:
-            if edit.replacement:
-                text = re.sub(re.escape(edit.replacement.name), "", text, flags=re.I)
+        for name in replacement_names:
+            text = re.sub(r"(?<!\w)" + re.escape(name) + r"(?!\w)", "", text, flags=re.I)
         if removed & _mentions(old_index, text):
             raise StaleIngredientReference(step.step_id)
         if any(_key(name) in _key(step.action) for name in plan.equipment_removed):
@@ -421,6 +571,8 @@ def adapt_recipe(recipe: StructuredRecipe, plan: AdaptationDecision) -> Structur
     if plan.recommended_action == "suggest_variation":
         changed.recipe.name = plan.variation_name
     changed = _validated_change(changed)
+    if reordered:
+        _preserve_downstream_dependencies(recipe, changed)
     if timed_change or deleted or plan.recommended_action == "modify_technique":
         minutes = scheduled_minutes(changed)
         changed.recipe.cooking_time = f"{minutes} minutes" if minutes else None

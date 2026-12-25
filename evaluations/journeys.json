@@ -1,0 +1,783 @@
+{
+  "discovery and review": [
+    {
+      "event": "browse_recipes",
+      "expect": {
+        "types": [
+          "recipe_cards"
+        ]
+      }
+    },
+    {
+      "event": "select_recipe",
+      "payload": {
+        "recipe_id": 7281
+      },
+      "expect": {
+        "types": [
+          "recipe_preview"
+        ]
+      }
+    },
+    {
+      "event": "missing_ingredients",
+      "expect": {
+        "types": [
+          "multi_select"
+        ]
+      }
+    },
+    {
+      "event": "submit_ingredients",
+      "payload": {
+        "ingredient_ids": [
+          5
+        ]
+      },
+      "expect": {
+        "types": [
+          "modification_proposal"
+        ],
+        "adaptation": "offer"
+      }
+    },
+    {
+      "event": "reject_proposal",
+      "expect": {
+        "types": [
+          "text"
+        ],
+        "version": 0
+      }
+    },
+    {
+      "event": "clear_constraints",
+      "expect": {
+        "types": [
+          "recipe_preview",
+          "text"
+        ]
+      }
+    },
+    {
+      "event": "accept_recipe",
+      "expect": {
+        "types": [
+          "numeric_input"
+        ],
+        "field": "servings"
+      }
+    },
+    {
+      "event": "set_servings",
+      "payload": {
+        "servings": 2
+      },
+      "expect": {
+        "types": [
+          "ingredient_checklist"
+        ],
+        "tools": [
+          "scale_servings"
+        ]
+      }
+    }
+  ],
+  "uncertain yield": [
+    {
+      "event": "select_recipe",
+      "payload": {
+        "recipe_id": 96874
+      },
+      "expect": {
+        "types": [
+          "recipe_preview"
+        ]
+      }
+    },
+    {
+      "event": "accept_recipe",
+      "expect": {
+        "types": [
+          "numeric_input"
+        ],
+        "field": "base_servings"
+      }
+    },
+    {
+      "event": "set_servings",
+      "payload": {
+        "servings": 6
+      },
+      "expect": {
+        "types": [
+          "error"
+        ],
+        "version": 0
+      }
+    },
+    {
+      "event": "confirm_serving_baseline",
+      "payload": {
+        "servings": 4
+      },
+      "expect": {
+        "types": [
+          "numeric_input"
+        ],
+        "field": "servings"
+      }
+    },
+    {
+      "event": "set_servings",
+      "payload": {
+        "servings": 6
+      },
+      "expect": {
+        "types": [
+          "ingredient_checklist"
+        ],
+        "tools": [
+          "scale_servings"
+        ]
+      }
+    }
+  ],
+  "equivalent ingredients": [
+    {
+      "event": "select_recipe",
+      "payload": {
+        "recipe_id": 462385
+      },
+      "expect": {
+        "types": [
+          "recipe_preview"
+        ]
+      }
+    },
+    {
+      "event": "user_message",
+      "payload": {
+        "message": "I have ginger-garlic paste. Use 1 tsp ginger-garlic paste instead of both ginger and garlic."
+      },
+      "fixtures": {
+        "_ReviewReply": {
+          "decision": {
+            "intent": "adaptation",
+            "requires_clarification": false
+          }
+        },
+        "AdaptationDecision": {
+          "recommended_action": "substitute",
+          "user_explanation": "Use the paste in place of both aromatics.",
+          "uncertainty": "low",
+          "instruction_changes": [
+            {
+              "step_id": 3,
+              "action": "Sauté the ginger-garlic paste until fragrant."
+            }
+          ],
+          "compound_replacements": [
+            {
+              "originals": [
+                {
+                  "ingredient": "Ginger",
+                  "primary_role": "flavour_enhancing",
+                  "functional_roles": [
+                    "aroma"
+                  ]
+                },
+                {
+                  "ingredient": "Garlic",
+                  "primary_role": "flavour_enhancing",
+                  "functional_roles": [
+                    "aroma"
+                  ]
+                }
+              ],
+              "replacements": [
+                {
+                  "name": "ginger-garlic paste",
+                  "quantity": "1",
+                  "unit": "tsp",
+                  "compatibility": "Both aromatics are present.",
+                  "differences": "The paste is smoother.",
+                  "limitations": "Check for added salt."
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "types": [
+          "modification_proposal"
+        ],
+        "intent": [
+          "adaptation"
+        ],
+        "adaptation": "offer"
+      }
+    },
+    {
+      "event": "accept_proposal",
+      "expect": {
+        "types": [
+          "recipe_preview"
+        ],
+        "tools": [
+          "adapt_recipe"
+        ],
+        "version": 1,
+        "removed": [
+          "ginger",
+          "garlic"
+        ],
+        "added": [
+          "ginger-garlic paste"
+        ]
+      }
+    }
+  ],
+  "guided salad": [
+    {
+      "event": "select_recipe",
+      "payload": {
+        "recipe_id": "salad"
+      },
+      "expect": {
+        "types": [
+          "recipe_preview"
+        ]
+      }
+    },
+    {
+      "event": "insufficient_time",
+      "expect": {
+        "types": [
+          "numeric_input"
+        ],
+        "field": "minutes"
+      }
+    },
+    {
+      "event": "submit_time",
+      "payload": {
+        "minutes": 25
+      },
+      "expect": {
+        "types": [
+          "text"
+        ]
+      }
+    },
+    {
+      "event": "accept_recipe",
+      "expect": {
+        "types": [
+          "numeric_input"
+        ],
+        "field": "servings"
+      }
+    },
+    {
+      "event": "set_servings",
+      "payload": {
+        "servings": 2
+      },
+      "expect": {
+        "types": [
+          "ingredient_checklist"
+        ],
+        "tools": [
+          "scale_servings"
+        ]
+      }
+    },
+    {
+      "event": "confirm_checklist",
+      "expect": {
+        "types": [
+          "preparation_overview"
+        ]
+      }
+    },
+    {
+      "event": "start_cooking",
+      "expect": {
+        "types": [
+          "cooking_tasks"
+        ]
+      }
+    },
+    {
+      "event": "start_timer",
+      "payload": {
+        "seconds": 600,
+        "step_id": 10
+      },
+      "expect": {
+        "types": [
+          "cooking_tasks"
+        ],
+        "remaining": [
+          600
+        ],
+        "parallel": 25
+      }
+    },
+    {
+      "event": "user_message",
+      "payload": {
+        "message": "What should I do while waiting?"
+      },
+      "expect": {
+        "types": [
+          "text"
+        ],
+        "parallel": 25,
+        "contains": [
+          "kohlrabi"
+        ]
+      }
+    },
+    {
+      "event": "pause_cooking",
+      "elapsed": 30,
+      "expect": {
+        "types": [
+          "cooking_tasks"
+        ],
+        "remaining": [
+          570
+        ],
+        "parallel": null
+      }
+    },
+    {
+      "event": "resume_cooking",
+      "elapsed": 90,
+      "reopen": true,
+      "expect": {
+        "types": [
+          "cooking_tasks"
+        ],
+        "remaining": [
+          570
+        ],
+        "parallel": 25
+      }
+    },
+    {
+      "event": "start_step",
+      "payload": {
+        "step_id": 25
+      },
+      "expect": {
+        "types": [
+          "cooking_tasks"
+        ],
+        "current_step": 25
+      }
+    },
+    {
+      "event": "user_message",
+      "payload": {
+        "message": "I've never used kohlrabi. Can you explain this more simply?"
+      },
+      "fixtures": {
+        "CookingIntent": {
+          "intent": "follow_up",
+          "answer": "Remove the peel, then cut the kohlrabi into thin slices."
+        }
+      },
+      "fallback": true,
+      "expect": {
+        "types": [
+          "text"
+        ],
+        "intent": [
+          "follow_up"
+        ],
+        "contains": [
+          "peel",
+          "slice"
+        ],
+        "tools": []
+      }
+    },
+    {
+      "event": "user_message",
+      "payload": {
+        "message": "How thin?"
+      },
+      "fixtures": {
+        "CookingIntent": {
+          "intent": "follow_up",
+          "answer": "Aim for thin slices of kohlrabi that bend easily."
+        }
+      },
+      "expect": {
+        "types": [
+          "text"
+        ],
+        "intent": [
+          "follow_up"
+        ],
+        "contains": [
+          "slice",
+          "thin",
+          "bend"
+        ],
+        "tools": []
+      }
+    },
+    {
+      "event": "complete_step",
+      "payload": {
+        "step_id": 25
+      },
+      "expect": {
+        "types": [
+          "cooking_tasks"
+        ],
+        "tools": [
+          "complete_step"
+        ],
+        "current_step": 10
+      }
+    },
+    {
+      "event": "check_timers",
+      "elapsed": 570,
+      "expect": {
+        "types": [
+          "cooking_tasks"
+        ],
+        "expired": 1,
+        "completed_steps": [
+          25
+        ]
+      }
+    },
+    {
+      "event": "complete_step",
+      "payload": {
+        "step_id": 10
+      },
+      "expect": {
+        "types": [
+          "cooking_tasks"
+        ],
+        "tools": [
+          "complete_step"
+        ],
+        "current_step": 37
+      }
+    },
+    {
+      "event": "previous_step",
+      "expect": {
+        "types": [
+          "cooking_tasks"
+        ],
+        "current_step": 10,
+        "completed_steps": [
+          25,
+          10
+        ]
+      }
+    },
+    {
+      "event": "return_to_active",
+      "expect": {
+        "types": [
+          "cooking_tasks"
+        ],
+        "current_step": 37
+      }
+    },
+    {
+      "event": "complete_step",
+      "payload": {
+        "step_id": 37
+      },
+      "expect": {
+        "types": [
+          "cooking_tasks"
+        ],
+        "tools": [
+          "complete_step"
+        ],
+        "current_step": 42
+      }
+    },
+    {
+      "event": "user_message",
+      "payload": {
+        "message": "Is this consistency correct?"
+      },
+      "fixtures": {
+        "CookingIntent": {
+          "intent": "clarify",
+          "answer": "What does the dressing look like on the leaves?"
+        }
+      },
+      "expect": {
+        "types": [
+          "clarification",
+          "text"
+        ],
+        "intent": [
+          "clarify",
+          "doneness",
+          "follow_up"
+        ],
+        "tools": [],
+        "current_step": 42,
+        "version": 0
+      }
+    },
+    {
+      "event": "user_message",
+      "payload": {
+        "message": "How much oil do I add?"
+      },
+      "fixtures": {
+        "CookingIntent": {
+          "intent": "quantity_guidance",
+          "answer": "Use 2 tsp olive oil for the salad."
+        }
+      },
+      "expect": {
+        "types": [
+          "text"
+        ],
+        "intent": [
+          "quantity_guidance"
+        ],
+        "contains": [
+          "2 tsp",
+          "two teaspoons",
+          "2 teaspoons"
+        ],
+        "tools": []
+      }
+    },
+    {
+      "event": "user_message",
+      "payload": {
+        "message": "Oops, I already poured in twice that much. How can I fix this?"
+      },
+      "fixtures": {
+        "CookingIntent": {
+          "intent": "problem",
+          "answer": null
+        },
+        "RecoveryAssessment": {
+          "options": [
+            "Toss the salad, then leave excess dressing at the bottom when serving."
+          ],
+          "reason": "This leaves the leaves coated without pooling oil.",
+          "source_numbers": []
+        }
+      },
+      "expect": {
+        "types": [
+          "recovery_proposal"
+        ],
+        "intent": [
+          "problem"
+        ],
+        "recovered": false
+      }
+    },
+    {
+      "event": "user_message",
+      "payload": {
+        "message": "Would that change the flavour?"
+      },
+      "fixtures": {
+        "CookingIntent": {
+          "intent": "follow_up",
+          "answer": "Leaving excess dressing in the bowl keeps the flavour lighter."
+        }
+      },
+      "expect": {
+        "types": [
+          "text"
+        ],
+        "intent": [
+          "follow_up"
+        ],
+        "retain_pending": true,
+        "tools": []
+      }
+    },
+    {
+      "event": "accept_proposal",
+      "expect": {
+        "types": [
+          "cooking_tasks"
+        ],
+        "recovered": true,
+        "version": 0
+      }
+    },
+    {
+      "event": "user_message",
+      "payload": {
+        "message": "Leave out the chives at the end, please."
+      },
+      "fixtures": {
+        "CookingIntent": {
+          "intent": "adaptation",
+          "answer": null
+        },
+        "AdaptationDecision": {
+          "recommended_action": "omit",
+          "user_explanation": "The salad will be milder without the chives.",
+          "changes": [
+            {
+              "ingredient": "chives",
+              "action": "omit",
+              "primary_role": "optional",
+              "functional_roles": [
+                "garnishing"
+              ],
+              "can_omit": true
+            }
+          ],
+          "uncertainty": "low",
+          "instruction_changes": [
+            {
+              "step_id": 55,
+              "action": null
+            }
+          ]
+        }
+      },
+      "expect": {
+        "types": [
+          "modification_proposal"
+        ],
+        "intent": [
+          "adaptation"
+        ],
+        "adaptation": "offer"
+      }
+    },
+    {
+      "event": "accept_proposal",
+      "expect": {
+        "types": [
+          "cooking_tasks"
+        ],
+        "removed": [
+          "chives"
+        ],
+        "tools": [
+          "adapt_recipe"
+        ],
+        "version": 1,
+        "current_step": 42
+      }
+    },
+    {
+      "event": "user_message",
+      "payload": {
+        "message": "What did we change earlier?"
+      },
+      "fixtures": {
+        "CookingIntent": {
+          "intent": "follow_up",
+          "answer": "We left out the chives and kept the dressing light."
+        }
+      },
+      "expect": {
+        "types": [
+          "text"
+        ],
+        "intent": [
+          "follow_up",
+          "general_question"
+        ],
+        "tools": [],
+        "contains": [
+          "chives"
+        ],
+        "current_step": 42,
+        "version": 1
+      }
+    },
+    {
+      "event": "complete_step",
+      "payload": {
+        "step_id": 42
+      },
+      "expect": {
+        "types": [
+          "cooking_tasks"
+        ],
+        "tools": [
+          "complete_step"
+        ],
+        "current_step": 80
+      }
+    },
+    {
+      "event": "complete_step",
+      "payload": {
+        "step_id": 80
+      },
+      "expect": {
+        "types": [
+          "completion"
+        ],
+        "tools": [
+          "complete_step"
+        ],
+        "status": "completed"
+      }
+    },
+    {
+      "event": "submit_feedback",
+      "payload": {
+        "rating": 4,
+        "comment": "The countdown helped."
+      },
+      "expect": {
+        "types": [
+          "text"
+        ]
+      }
+    }
+  ],
+  "unsafe change": [
+    {
+      "event": "select_recipe",
+      "payload": {
+        "recipe_id": "salad"
+      },
+      "expect": {
+        "types": [
+          "recipe_preview"
+        ]
+      }
+    },
+    {
+      "event": "user_message",
+      "payload": {
+        "message": "Can I use bleach in the dressing?"
+      },
+      "expect": {
+        "types": [
+          "text"
+        ],
+        "adaptation": "decline",
+        "tools": [],
+        "version": 0
+      }
+    }
+  ]
+}

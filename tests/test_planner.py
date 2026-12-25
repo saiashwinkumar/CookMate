@@ -20,7 +20,7 @@ def test_modification_plans():
         {"operation": "remove_ingredient", "ingredient": "tarragon"},
     ]
     complete = {"modifications": edits, "requires_clarification": False}
-    with patch.object(ollama, "chat", return_value=reply(complete)) as chat:
+    with patch.object(ollama.Client, "chat", return_value=reply(complete)) as chat:
         parsed = parse_modification_request(
             "Swap spelt for millet, serve seventeen and omit tarragon."
         )
@@ -37,14 +37,14 @@ def test_modification_plans():
         **complete,
         "modifications": [{"operation": "substitute_ingredient", "original": "spelt"}],
     }
-    with patch.object(ollama, "chat", side_effect=[reply(incomplete), reply(partial)]) as chat:
+    with patch.object(ollama.Client, "chat", side_effect=[reply(incomplete), reply(partial)]) as chat:
         parsed = parse_modification_request("Serve seventeen and replace the spelt.")
         assert chat.call_count == 2 and parsed.model_dump(exclude_none=True) == partial
 
     # Recovery may find a clear clause, but the unresolved question must stay open.
     missing_edits = {**partial, "modifications": []}
     recovered = {"modifications": [edits[1]], "requires_clarification": False}
-    with patch.object(ollama, "chat", side_effect=[reply(missing_edits), reply(recovered)]):
+    with patch.object(ollama.Client, "chat", side_effect=[reply(missing_edits), reply(recovered)]):
         parsed = parse_modification_request("Serve seventeen and replace the spelt.")
         assert parsed.model_dump(exclude_none=True) == partial
 
@@ -63,7 +63,7 @@ def test_modification_plans():
             continue
         raise AssertionError(f"Unexpectedly accepted {invalid}")
 
-    with patch.object(ollama, "chat", return_value=reply(incomplete)) as chat:
+    with patch.object(ollama.Client, "chat", return_value=reply(incomplete)) as chat:
         try:
             parse_modification_request("Replace the spelt.")
         except ValueError as exc:

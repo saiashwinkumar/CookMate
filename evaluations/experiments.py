@@ -20,7 +20,8 @@ def run_record(parameters: dict, *datasets: Path) -> dict:
     """Capture the selected settings and content fingerprints at execution time."""
     return {
         "UTC": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "Configured LLM": settings.LLM_MODEL,
+        "Configured provider": settings.PRIMARY_LLM_PROVIDER,
+        "Configured LLM": settings.PRIMARY_LLM_MODEL,
         "Configured embedding model": settings.EMBEDDING_MODEL,
         "Extraction schema": RECIPE_EXTRACTION_VERSION,
         "Collection": settings.RECIPE_COLLECTION,

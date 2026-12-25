@@ -9,9 +9,10 @@ from cookmate_schema import RecipeIngredient, StructuredRecipe
 from src.utils.text import _forms, _key, _words
 
 
-def _name_index(recipe):
+def _name_index(recipe, *, include_fragments=True):
     """Build a phrase → ingredient positions index from this recipe only."""
     names, variants, short = defaultdict(set), defaultdict(set), defaultdict(set)
+    connective = {"a", "an", "and", "for", "in", "of", "on", "or", "the", "to", "with"}
     for pos, item in enumerate(recipe.ingredients):
         preparation = set(_words(item.preparation_state or ""))
         for name in (item.name, *item.aliases):
@@ -20,12 +21,14 @@ def _name_index(recipe):
                 names[phrase].add(pos)
                 for form in _forms(phrase):
                     variants[form].add(pos)
+            if not include_fragments:
+                continue
             for part in parts:
                 tokens = _words(part)
                 for start in range(len(tokens)):
                     for end in range(start + 1, len(tokens) + 1):
                         fragment = tokens[start:end]
-                        if not set(fragment) <= preparation:
+                        if not set(fragment) <= preparation | connective:
                             for form in _forms(fragment):
                                 short[form].add(pos)
     return {**short, **variants, **names}

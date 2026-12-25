@@ -10,6 +10,7 @@ from langgraph.runtime import Runtime
 
 from src.agents.search import parse_search
 from src.config import settings
+from src.ingestion.enrichment import enrich_recipe
 from src.retrieval.catalog import RecipeCatalog
 from src.retrieval.qdrant import search_recipes
 from src.retrieval.ranking import diverse_ids, rerank_candidates
@@ -115,6 +116,10 @@ def select_recipe_node(state: CookMateState, runtime: Runtime[RecipeCatalog]) ->
     update["role_assessments"] = {}
     update["checklist_for"] = None
     update["target_servings"] = None
+    update["serving_baseline"] = None
+    update["recipe_enrichment"] = enrich_recipe(
+        runtime.context, recipe_id, generate=settings.ENABLE_RECIPE_ENRICHMENT
+    ).model_dump(mode="json")
     update["response"] = {
         "type": "recipe_preview",
         "message": "Shall we start preparing this?",

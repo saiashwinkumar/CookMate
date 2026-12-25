@@ -111,7 +111,7 @@ def test_one_cell_product_demo(monkeypatch, capsys):
     namespace = {}
     with (
         patch("builtins.input", side_effect=answers) as read,
-        patch("ollama.chat", side_effect=AssertionError),
+        patch("ollama.Client.chat", side_effect=AssertionError),
         patch("ollama.embed", side_effect=AssertionError),
     ):
         exec("".join(cell["source"]), namespace)
@@ -165,6 +165,7 @@ def test_demo_questions_preserve_edit_and_recovery(capsys):
         "1",
         "How do I prevent lumps in gravy?",
         f"ask {question}",
+        "sources",
         "approve",
         "exit",
     ]
@@ -173,7 +174,7 @@ def test_demo_questions_preserve_edit_and_recovery(capsys):
         patch("builtins.input", side_effect=answers),
         replay_queries(),
         patch(
-            "ollama.chat",
+            "ollama.Client.chat",
             return_value={"message": {"content": json.dumps({"semantic_query": answers[0]})}},
         ),
         patch("src.agents.review.AgentTools._chat", side_effect=[json.dumps(r) for r in replies]),
@@ -191,11 +192,11 @@ def test_demo_reset_model_failure_and_missing_servings(capsys):
     answers = ["I want pasta", "browse", "3", "1", "1", "recipe", "reset", "history", "exit"]
     with (
         patch("builtins.input", side_effect=answers),
-        patch("ollama.chat", side_effect=ConnectionError),
+        patch("ollama.Client.chat", side_effect=ConnectionError),
     ):
         log = run_product_demo()
     output = capsys.readouterr().out
-    assert "Model service unavailable" in output
+    assert "Cooking help is temporarily unavailable" in output
     assert "no serving count" in output and "viewing step 1" in output
     assert "New session started." in output and "[debug]" not in output
     assert [who for who, _ in log] == ["CookMate", "You", "CookMate"]

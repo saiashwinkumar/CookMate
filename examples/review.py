@@ -13,17 +13,23 @@ from cookmate_schema import StructuredRecipe
 from src.agents.commands import cooking_command
 from src.agents.review import AgentTools
 from src.config import settings
+from src.ingestion.enrichment import serving_count
 from src.ingestion.extraction import load_structured_recipes
 from src.schemas.events import COOK, DISCOVERY, DONE, ENDED, INGREDIENTS, SERVINGS, TIME
 from src.schemas.review import AgentState, initialise_agent_state
 from src.schemas.state import CookMateState
 from src.tools.history import restore_history
 from src.tools.ingredients import _ingredient
-from src.tools.sessions import cooking_tasks, restore_cooking_session
+from src.tools.sessions import restore_cooking_session
+from src.tools.scheduling import cooking_schedule
 from src.workflows import build_session_graph, initialise_session, invoke_event
 from src.workflows.customization import draft
 from src.workflows.review import agent_turn, begin_recipe_review, recommend_recipe
-from src.workflows.state import cooking_state, load_review
+from src.workflows.state import (
+    conversational_message,
+    cooking_state,
+    load_review,
+)
 from tests.catalog import catalog_snapshot
 from tests.fixtures import compound_review
 
@@ -149,12 +155,46 @@ _LABELS = {
 def _card(row: dict) -> str:
     parts = [row["recipe_name"]]
     if row["servings"]:
-        parts.append(f"serves {row['servings']}")
+        parts.append(f"Yield {row['servings']}")
     parts.extend(x for x in (row["cooking_time"], row["difficulty"]) if x)
     return " · ".join(parts)
 
 
-def _choices(state: CookMateState) -> list[_Choice]:
+def _kitchen_choices(state: CookMateState) -> list[_Choice]:
+    actions = state["response"]["available_actions"]
+    session = state["cooking_session"]
+    current = {"step_id": session["current_step"]}
+    proposal = state["pending_proposal"] or {}
+    ref = {"proposal_id": proposal.get("proposal_id")}
+    parallel = state["response"]["data"].get("schedule", {}).get("parallel")
+    menu = [
+        ("Approve", "accept_proposal", ref),
+        ("Reject", "reject_proposal", ref),
+        ("Cancel", "cancel", {}),
+        ("Resume", "resume_cooking", {}),
+        ("Return", "return_to_active", {}),
+        ("Done", "complete_step", current),
+        ("Back", "previous_step", {}),
+        ("All steps", "show_instructions", {}),
+        ("Timer", "start_timer", current),
+        ("Timers", "check_timers", {}),
+        ("While waiting", "start_step", {"step_id": (parallel or {}).get("step_id")}),
+        ("Pause", "pause_cooking", {}),
+    ]
+    choices = [
+        _Choice(label, action, payload)
+        for label, action, payload in menu
+        if action in actions
+        and not (action == "cancel" and proposal)
+        and (action != "start_step" or parallel)
+    ]
+    if "start_step" in actions and len(session["active_steps"]) > 1:
+        other = next(sid for sid in session["active_steps"] if sid != current["step_id"])
+        choices.append(_Choice("Switch task", "start_step", {"step_id": other}))
+    return choices
+
+
+def _choices(state: CookMateState, *, debug: bool = False) -> list[_Choice]:
     """Bind each displayed choice to the IDs on this particular checkpoint."""
     phase = state["phase"]
     actions = state["response"]["available_actions"].copy()
@@ -172,11 +212,27 @@ def _choices(state: CookMateState) -> list[_Choice]:
     if phase == TIME:
         return []
     if phase == SERVINGS:
-        if not draft(state).recipe.servings:
-            return [_Choice("Approve original quantities and start cooking", "original", {})]
+        if "confirm_serving_baseline" in actions:
+            history = state["recipe_history"]
+            return [
+                _Choice("Approve original quantities and start cooking", "original", {}),
+                _Choice(
+                    "Confirm starting serving count",
+                    "confirm_serving_baseline",
+                    {"recipe_id": history["recipe_id"], "version": history["current"]},
+                ),
+            ]
         return []
     if phase == DONE:
-        return [_Choice("Start a fresh session", "reset", {}), _Choice("Exit", "end_session", {})]
+        choices = [
+            _Choice("Start a fresh session", "reset", {}),
+            _Choice("Exit", "end_session", {}),
+        ]
+        if "submit_feedback" in actions:
+            choices.append(_Choice("Feedback", "submit_feedback", {}))
+        return choices
+    if phase == COOK and not debug:
+        return _kitchen_choices(state)
 
     session = state["cooking_session"]
     choices = []
@@ -258,17 +314,74 @@ def _instruction(step: dict) -> str:
 
 def _instructions(data: dict) -> list[str]:
     lines = []
-    for step in data.get("instructions", []):
-        lines.append(f"  {step['step_id']}. {_instruction(step)}")
+    positions = {}
+    for position, step in enumerate(data.get("instructions", []), 1):
+        positions[step["step_id"]] = position
+        lines.append(f"  {position}. {_instruction(step)}")
     for condition in data.get("cooking_conditions", []):
         cues = [f"{k.replace('_', ' ')} {v}" for k, v in condition.items() if k != "step_id" and v]
         if cues:
-            heading = f"Step {condition['step_id']}" if condition.get("step_id") else "Note"
+            heading = (
+                f"Step {positions[condition['step_id']]}"
+                if condition.get("step_id") in positions
+                else "Note"
+            )
             lines.append("  • " + " · ".join([heading, *cues]))
     return lines
 
 
-def _display(state: CookMateState) -> str:
+def _guided_lines(state: CookMateState, lines: list[str], debug: bool) -> list[str]:
+    reply = state["response"]
+    data = reply["data"]
+    schedule = data.get("schedule", {})
+    if not schedule:
+        return lines
+    card, stage = schedule["primary"], schedule["stage"]
+    session = restore_cooking_session(state["cooking_session"])
+    recipe = session.recipe
+    if not debug:
+        lines = [re.sub(r"for step \d+", "for this step", line, flags=re.I) for line in lines]
+    if reply["type"] == "cooking_tasks" and state["event"] != "show_instructions":
+        if state["event"] in {
+            "start_cooking",
+            "start_step",
+            "complete_step",
+            "previous_step",
+            "return_to_active",
+        }:
+            lines = []
+        position = card["position"]
+        status = "Earlier instruction" if schedule["viewing_previous"] else "viewing step"
+        lines.extend(
+            [
+                recipe.recipe.name or "Cooking",
+                f"Stage {stage['number']} of {stage['total']} · {stage['name']}",
+                f"{len(session.completed_steps)}/{len(recipe.instructions)} complete · {status} {position}",
+            ]
+        )
+        if session.status != "paused":
+            lines.extend(re.split(r"(?<=[.!?])\s+(?=[A-Z])", card["action"]))
+            if card["details"]:
+                lines.append(" · ".join(card["details"][:3]))
+            if card["tip"]:
+                lines.append(card["tip"])
+            elif notes := _enrichment_lines(
+                state, step_id=session.current_step, include_unknown=False
+            ):
+                lines.append(re.sub(r" for step \d+", "", notes[0]))
+            if not data.get("accepted_recovery"):
+                lines.extend("Approved fix · " + item for item in card["recovery"])
+            if other := schedule.get("parallel"):
+                lines.append("While waiting · " + other["action"])
+        for timer in data.get("timers", []):
+            label = "Timer" if re.fullmatch(r"Step \d+", timer["label"]) else timer["label"]
+            lines.append(f"  {label} · {timer['remaining']:.0f} s remaining")
+    if schedule["timer_due"]:
+        lines.append("Timer due · Check timers before continuing.")
+    return lines
+
+
+def _display(state: CookMateState, *, debug: bool = False) -> str:
     """Format the reply and retain important context after questions or errors."""
     reply = state["response"]
     kind, data = reply["type"], reply["data"]
@@ -279,40 +392,25 @@ def _display(state: CookMateState) -> str:
         message = f"Warning · {message}"
     lines = [message]
     if kind in {"recipe_preview", "ingredient_checklist"}:
-        lines = [f"{_card(data)} · v{data['version']}", *_recipe_lines(draft(state))[1:], message]
-    if state["phase"] == SERVINGS and not draft(state).recipe.servings:
-        if kind == "numeric_input":
-            lines.clear()
-        lines += [
-            "The source gives no serving count. Review the original quantities before approving.",
-            *_recipe_lines(draft(state), instructions=True),
-        ]
+        lines = [_card(data), *_recipe_lines(draft(state))[1:], message]
+    if (
+        state["phase"] == SERVINGS
+        and kind == "numeric_input"
+        and data.get("field") == "base_servings"
+    ):
+        lines.extend(_enrichment_lines(state, field="servings"))
+        lines.append("You can also cook the original batch. Type recipe to check its quantities.")
+    elif kind == "recipe_preview":
+        lines.extend(_enrichment_lines(state, field="servings", include_unknown=False))
     if kind == "preparation_overview":
         lines.append(_card(data))
     lines.extend(_instructions(data))
     if state["phase"] == COOK:
-        session = restore_cooking_session(state["cooking_session"])
-        if kind == "cooking_tasks" and state["event"] in {
-            "complete_step",
-            "start_step",
-            "start_cooking",
-        }:
-            lines.clear()  # The graph's default message repeats the task list.
-        count = len(session.completed_steps)
-        total = len(session.recipe.instructions)
-        lines.append(
-            f"{session.status.replace('_', ' ').title()} · {count}/{total} complete · viewing step {session.current_step}"
-        )
-        for task in data.get("tasks") or cooking_tasks(session):
-            lines.append(f"  {task['status'].title()} {task['step_id']} · {_instruction(task)}")
-            lines.extend(f"    Recovery · {instruction}" for instruction in task["recovery"])
-        for timer in data.get("timers", []):
-            lines.append(f"  {timer['label']} · {timer['remaining']:.0f} s remaining")
+        lines = _guided_lines(state, lines, debug)
     if (
         state["recipe_history"]
         and state["recipe_history"]["current"]
-        and kind
-        in {"recipe_preview", "ingredient_checklist", "preparation_overview", "cooking_tasks"}
+        and kind in {"recipe_preview", "ingredient_checklist", "preparation_overview"}
     ):
         # Source instructions may still mention an ingredient removed during review.
         history = restore_history(state["recipe_history"])
@@ -340,24 +438,29 @@ def _display(state: CookMateState) -> str:
                     + " "
                     + " ".join(item[k] for k in ("quantity", "unit", "preparation") if item.get(k))
                 )
+                if item.get("quantity_estimated"):
+                    lines[-1] += " (estimate)"
                 if replacement:
                     lines.append(
                         "  " + replacement["differences"] + " " + replacement["limitations"]
                     )
+            for group in decision.get("compound_replacements", []):
+                replaced = ", ".join(item["ingredient"] for item in group["originals"])
+                parts = [
+                    " ".join(part[key] for key in ("quantity", "unit", "name") if part.get(key))
+                    for part in group["replacements"]
+                ]
+                lines.append(f"Replace {replaced} with " + " and ".join(parts))
+            positions = {step.step_id: i for i, step in enumerate(draft(state).instructions, 1)}
             for step in decision["instruction_changes"]:
-                lines.append(f"  Step {step['step_id']} · {step['action'] or 'Skip this step'}")
+                number = step["step_id"] if debug else positions.get(step["step_id"])
+                heading = f"Step {number}" if number else "New instruction"
+                lines.append(f"  {heading} · {step['action'] or 'Skip this step'}")
             if impact := decision.get("expected_impact"):
                 lines.append("Impact · " + " · ".join(impact.values()))
-            lines.append("Basis · " + decision["evidence_basis"].replace("_", " "))
         lines.append("Proposed ingredients · " + ", ".join(data["preview"]["ingredients"]))
         lines.extend(str(note) for note in data["notes"])
     lines.extend(f"  Alternative · {option}" for option in data.get("alternatives", []))
-    for source in data.get("sources", []):
-        lines.append(
-            f"  [{source['number']}] {source['title']} · {source.get('source') or source.get('kind')}"
-        )
-    if data.get("source"):
-        lines.append(data["source"])
     if pending := data.get("pending_proposal"):
         description = (
             pending.get("summary")
@@ -369,7 +472,8 @@ def _display(state: CookMateState) -> str:
                 for op in pending["operations"]
             )
         )
-        lines.append(f"Still awaiting approval · {description}")
+        if debug or state["phase"] != COOK:
+            lines.append(f"Still awaiting approval · {description}")
     if data.get("pending_question") and data["pending_question"] not in message:
         lines.append(f"Still open · {data['pending_question']}")
     return "\n".join(
@@ -377,13 +481,15 @@ def _display(state: CookMateState) -> str:
             line, width=92, subsequent_indent="    ", break_long_words=False, break_on_hyphens=False
         )
         for text in lines
-        for line in text.splitlines()
+        for line in conversational_message(text).splitlines()
     )
 
 
 _PROMPTS = {
+    "submit_feedback": ("rating", "Rating from 1 to 5, optionally followed by a comment"),
     "start_timer": ("seconds", "Timer length in seconds"),
     "set_servings": ("servings", "Number of servings"),
+    "confirm_serving_baseline": ("servings", "How many servings do the original quantities make?"),
     "search_recipes": ("query", "What would you like to cook?"),
     "user_message": ("message", "Your message"),
     "question": ("message", "Your cooking question"),
@@ -393,6 +499,10 @@ _PROMPTS = {
 
 def _menu(state: CookMateState, choices: list[_Choice]) -> None:
     phase = state["phase"]
+    if phase == COOK:
+        print("  " + " · ".join(f"{i} {choice.label}" for i, choice in enumerate(choices, 1)))
+        print("  Ask anything about this step. Type help for commands.", flush=True)
+        return
     for i, choice in enumerate(choices, 1):
         print(f"  {i:>2}  {choice.label}")
     if phase == INGREDIENTS:
@@ -401,15 +511,19 @@ def _menu(state: CookMateState, choices: list[_Choice]) -> None:
         print("  Enter your time limit in minutes.  0  Cancel")
     elif phase == SERVINGS:
         if not choices:
-            print(f"  Enter a serving count (originally {draft(state).recipe.servings}).")
+            starting = state["response"]["data"].get("serving_baseline") or serving_count(
+                draft(state)
+            )
+            print(f"  Enter your target serving count (starting yield {starting}).")
         print("  0  Back to review")
     elif phase == DISCOVERY:
         print("  Pick a number or describe a dish to search.")
-    elif phase == COOK:
-        print("  Pick a number or type a question, problem, or kitchen command.")
     elif phase != DONE:
         print("  Pick a number or type a message.")
-    print("  help · back · cancel · recipe · history · debug · reset · exit", flush=True)
+    print(
+        "  help · menu · back · cancel · recipe · sources · history · debug · reset · exit",
+        flush=True,
+    )
 
 
 def _number(text: str) -> int:
@@ -487,14 +601,85 @@ def _select(state: CookMateState, choices: list[_Choice], text: str) -> _Choice:
     raise ValueError("Choose a menu option or type reset or exit.")
 
 
+def _enrichment_lines(
+    state: CookMateState,
+    *,
+    field: str | None = None,
+    step_id: int | None = None,
+    include_unknown: bool = True,
+) -> list[str]:
+    data = state["response"]["data"]
+    lines = []
+    if confirmation := data.get("baseline_confirmation"):
+        if field in {None, "servings"} and step_id is None:
+            lines.append(f"Confirmed starting yield · {confirmation['servings']} servings")
+    labels = {
+        "source_provided": "Source",
+        "derived": "From source",
+        "retrieved": "Reference guidance",
+        "estimated": "Estimate",
+        "unknown": "Check",
+    }
+    for finding in data.get("enrichment", {}).get("findings", []):
+        if (field and finding["field"] != field) or (
+            step_id is not None and finding["step_id"] != step_id
+        ):
+            continue
+        provenance = finding["provenance"]
+        if not include_unknown and provenance not in {"retrieved", "estimated"}:
+            continue
+        label = finding["field"].replace("_", " ").capitalize()
+        if finding["step_id"] is not None:
+            label += f" for step {finding['step_id']}"
+        if finding["ingredient_index"] is not None:
+            label += f" for {draft(state).ingredients[finding['ingredient_index']].name}"
+        parts = [labels[provenance], label, finding["value"], finding["explanation"]]
+        lines.append(" · ".join(conversational_message(part) for part in parts if part))
+    return lines
+
+
+def _sources(state: CookMateState) -> list[dict]:
+    data = state["response"]["data"]
+    sources = list(data.get("sources", []))
+    for source in data.get("enrichment", {}).get("sources", []):
+        if source not in sources:
+            sources.append(source)
+    if data.get("source"):
+        sources.append({"source": data["source"]})
+    return sources
+
+
+def _show_sources(sources: list[dict]) -> None:
+    if not sources:
+        print("  No references for this reply.")
+    for source in sources:
+        print(
+            "  "
+            + " · ".join(
+                str(source[key])
+                for key in ("title", "credit", "license", "source")
+                if source.get(key)
+            )
+        )
+
+
 def _debug(before: str, state: CookMateState) -> None:
     print(f"  [debug] {before} → {state['phase']} | {state['event']} → {state['response']['type']}")
     if state["phase"] == ENDED:
         return
+    if history := state.get("recipe_history"):
+        print(f"  Recipe version · {history['current']}")
+    if state["phase"] == COOK:
+        print(
+            "  Schedule ·",
+            json.dumps(state["response"]["data"].get("schedule"), ensure_ascii=False),
+        )
     if state.get("decision"):
         print("  Decision ·", json.dumps(state["decision"], ensure_ascii=False))
     if state["phase"] == DISCOVERY and state.get("search_criteria"):
         print("  Search ·", json.dumps(state["search_criteria"], ensure_ascii=False))
+    if sources := _sources(state):
+        _show_sources(sources)
     tools = state["tool_results"]
     if state["response"]["type"] == "modification_proposal":
         tools = state["pending_proposal"]["results"]
@@ -509,15 +694,20 @@ def _conversation(app: CompiledStateGraph, *, debug: bool) -> list[tuple[str, st
     state = app.get_state(thread).values
     transcript = [("CookMate", _display(state))]
     print("\nCookMate  ·  Choose a recipe and cook along")
-    print("Browse and cook offline. Search and conversation use local Ollama.")
+    print("Browse and cook offline. Search and conversation use the configured model.")
     print(transcript[0][1])
     if debug:
         _debug("start", state)
     pending = None
+    previous_menu = None
+    sources = _sources(state)
     while state["phase"] != ENDED:
-        choices = _choices(state)
-        if pending is None:
-            print(f"\n── {state['phase'].replace('_', ' ').title()} ──")
+        choices = _choices(state, debug=debug)
+        menu = (state["phase"], choices)
+        if pending is None and menu != previous_menu:
+            previous_menu = menu
+            if state["phase"] != COOK:
+                print(f"\n── {state['phase'].replace('_', ' ').title()} ──")
             _menu(state, choices)
         try:
             prompt = _PROMPTS[pending.event][1] + " (or cancel)" if pending else "You"
@@ -531,10 +721,11 @@ def _conversation(app: CompiledStateGraph, *, debug: bool) -> list[tuple[str, st
                 choice = _Choice("Reset", "reset", {})
             elif cmd == "debug":
                 debug = not debug
+                previous_menu = None
                 print("Debug on" if debug else "Debug off")
                 if debug:
                     print(
-                        f"  Thread · {state['session_id']} · {settings.LLM_MODEL} · {settings.EMBEDDING_MODEL}"
+                        f"  Thread · {state['session_id']} · {settings.PRIMARY_LLM_PROVIDER}/{settings.PRIMARY_LLM_MODEL} · {settings.EMBEDDING_MODEL}"
                     )
                     _debug(state["phase"], state)
                 continue
@@ -544,12 +735,22 @@ def _conversation(app: CompiledStateGraph, *, debug: bool) -> list[tuple[str, st
                     "back goes to the previous screen or instruction. cancel drops an open request."
                 )
                 print(
-                    "recipe shows the draft. history shows this conversation. debug toggles tracing."
+                    "recipe shows the draft. menu lists actions. guidance shows advisory notes. sources shows references. history shows the conversation. debug toggles tracing."
                 )
                 print(
-                    "Kitchen commands · done, steps, back, return, pause, resume, timer 60, timers, ask …, problem …"
+                    "Kitchen commands · done, all steps, back, return, while waiting, pause, resume, timer 60, timers, ask …, problem …"
                 )
                 print("reset starts over. exit closes the session.")
+                continue
+            elif cmd == "menu":
+                _menu(state, choices)
+                continue
+            elif cmd == "guidance":
+                lines = _enrichment_lines(state)
+                print("\n".join(lines) if lines else "  No extra guidance for this draft.")
+                continue
+            elif cmd == "sources":
+                _show_sources(sources or (state["pending_proposal"] or {}).get("sources", []))
                 continue
             elif cmd == "history":
                 for speaker, message in transcript:
@@ -566,7 +767,15 @@ def _conversation(app: CompiledStateGraph, *, debug: bool) -> list[tuple[str, st
                     print("Input cancelled.")
                     continue
                 field = _PROMPTS[pending.event][0]
-                value = _number(raw) if field in {"seconds", "servings"} else raw
+                if field == "rating":
+                    rating, _, comment = raw.partition(" ")
+                    value = _number(rating)
+                    if value > 5:
+                        raise ValueError("Rate your experience from 1 to 5.")
+                    if comment.strip():
+                        pending.payload["comment"] = comment.strip()
+                else:
+                    value = _number(raw) if field in {"seconds", "servings"} else raw
                 choice = _Choice(
                     f"{pending.label} · {raw}", pending.event, {**pending.payload, field: value}
                 )
@@ -586,21 +795,21 @@ def _conversation(app: CompiledStateGraph, *, debug: bool) -> list[tuple[str, st
                 # The existing conversational handoff supports recipes with no serving baseline.
                 review = load_review(state)
                 agent_turn(review, "approve")
-                kitchen = cooking_state(review)
-                for key in (
-                    "preferences",
-                    "available_equipment",
-                    "available_time_minutes",
-                    "missing_names",
-                    "role_assessments",
-                ):
-                    kitchen[key] = state[key]
+                kitchen = cooking_state(review, context=state)
                 app.update_state(thread, kitchen, as_node="handle_event")
             else:
+                if not debug and choice.label == "While waiting":
+                    session = restore_cooking_session(state["cooking_session"])
+                    offer = cooking_schedule(session, equipment=state["available_equipment"])[
+                        "parallel"
+                    ]
+                    if not offer or offer["step_id"] != choice.payload["step_id"]:
+                        raise ValueError("That waiting window has closed. Check timers.")
                 invoke_event(app, thread, choice.event, **choice.payload)
             previous = state["phase"]
             state = app.get_state(thread).values
-            answer = _display(state)
+            sources = _sources(state)
+            answer = _display(state, debug=debug)
             if choice.event != "reset":
                 transcript.append(
                     (

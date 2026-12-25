@@ -1,7 +1,6 @@
 """Graph for recipe questions, constraints, proposals and explicit review actions."""
 
 import logging
-import re
 from fractions import Fraction
 from functools import cache
 from uuid import uuid4
@@ -12,15 +11,16 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 
 from cookmate_schema import StructuredRecipe
-from src.agents.planner import adaptation_requested
+from src.agents.planner import conversation_context, review_consistency
 from src.agents.review import (
     _APPROVAL_QUESTION,
     AgentTools,
-    _read_only_message,
     _route_review,
 )
 from src.config import settings
+from src.ingestion.enrichment import serving_count
 from src.retrieval.catalog import RecipeCatalog
+from src.schemas.cooking import ADVICE_INTENTS, CHANGE_INTENTS
 from src.schemas.events import (
     DISCOVERY,
     ENDED,
@@ -34,9 +34,10 @@ from src.schemas.review import AgentDecision, AgentState, _ReviewReply
 from src.schemas.search import RecipeSearchCriteria
 from src.schemas.state import CookMateState, CustomState
 from src.tools.amounts import _parse_amount
+from src.tools.consistency import validate_consistency
 from src.tools.history import export_history, restore_history
 from src.tools.ingredients import _ingredient, _lookup, _mentions, _name_index
-from src.tools.summary import get_recipe_summary
+from src.tools.summary import _recipe_key, get_recipe_summary
 from src.tools.validation import check_restrictions, unsafe_change
 from src.utils.text import _words
 from src.workflows.discovery import cards, select_recipe_node
@@ -44,6 +45,7 @@ from src.workflows.events import require, validate_event
 from src.workflows.review import execute_plan, request_clarification
 from src.workflows.state import (
     commit_adaptation,
+    confirmed_baseline,
     fits_draft,
     load_review,
     plan_adaptation,
@@ -90,16 +92,15 @@ def interpret(s: CustomState) -> dict:
     if event != "user_message":
         return {"branch": "control"}
     text = payload["message"]
-    pending = s["pending_request"] or {}
-    if s["phase"] == REVIEW and (
-        adaptation_requested(text)
-        or unsafe_change(text)
-        or (pending.get("kind") == "adaptation" and not _read_only_message(text))
-    ):
-        return {"branch": "assess", "adaptation_request": text}
+    if s["phase"] == REVIEW and unsafe_change(text):
+        return show(
+            "text", "I can’t safely recommend that. Keep the safe method.", {"severity": "warning"}
+        )
     review = load_review(s)
     review["user_input"] = text
-    reply = _route_review(review, text, AgentTools())
+    reply = _route_review(
+        review, text, AgentTools(), context=conversation_context(s, review["draft_recipe"], text)
+    )
     # Record the validated decision for inspection even when no edit is proposed.
     return {
         "decision": reply.decision.model_dump(mode="json"),
@@ -109,19 +110,25 @@ def interpret(s: CustomState) -> dict:
 
 def _route_reply(s: CustomState, review: AgentState, reply: _ReviewReply) -> dict:
     decision = reply.decision
-    if decision.intent == "ask_question":
+    if decision.intent in {"approval", "rejection"}:
+        return show(
+            "text",
+            "Choose Accept or Reject to decide on the proposal."
+            if s["pending_proposal"]
+            else "There’s no change awaiting approval.",
+        )
+    if decision.intent in ADVICE_INTENTS or decision.intent == "ask_question":
         return show("text", reply.answer or "Could you rephrase that?")
+    if s["phase"] == REVIEW and (
+        decision.intent in CHANGE_INTENTS
+        or (s["pending_proposal"] and decision.intent == "modify_recipe")
+    ):
+        return {"branch": "assess", "adaptation_request": s["payload"]["message"]}
     if s["pending_proposal"]:
         return show("text", "Accept or reject the current proposal first.")
     if s["phase"] != REVIEW:
         return show("text", "Please complete the form or go back to review.")
     if decision.intent == "clarify":
-        if re.search(
-            r"\b(?:omit|substitute|replace|leave out)\b",
-            decision.clarification_question or "",
-            re.I,
-        ):
-            return {"branch": "assess", "adaptation_request": s["payload"]["message"]}
         if decision.clarification_question == _APPROVAL_QUESTION:
             return show("text", "Choose Accept recipe to select servings.")
         update = request_clarification(review, decision)
@@ -268,7 +275,8 @@ def preview(s: CustomState, runtime: Runtime[RecipeCatalog]) -> dict:
     try:
         trial = execute_plan(review, decision)
     except ValueError as exc:
-        return show("error", str(exc))
+        logger.debug("Proposed edit failed validation", exc_info=exc)
+        return show("error", "I couldn’t apply those edits to this recipe. Try a smaller change.")
     if s["event"] == "submit_ingredients" and any(
         note.startswith("Review omission of ") and note not in draft(s).recipe.remarks
         for note in trial["draft_recipe"].recipe.remarks
@@ -277,22 +285,42 @@ def preview(s: CustomState, runtime: Runtime[RecipeCatalog]) -> dict:
         return plan_adaptation(s, runtime.context, s["adaptation_request"])
     if trial["recipe_version"] == review["recipe_version"]:
         return show("text", "The draft already matches.", pending_request=None)
+    try:
+        revised = trial["draft_recipe"]
+        concerns = validate_consistency(review["draft_recipe"], revised)
+        checked = review_consistency(revised, concerns)
+        check_restrictions(
+            revised,
+            {
+                **s["preferences"],
+                "unavailable_ingredients": [
+                    *s["preferences"].get("unavailable_ingredients", []),
+                    *s.get("missing_names", []),
+                ],
+            },
+        )
+    except ValueError as exc:
+        logger.debug("Proposed edit failed consistency review", exc_info=exc)
+        return show("error", "Those edits leave the recipe inconsistent. Try a smaller change.")
     public = {
         "proposal_id": uuid4().hex,
         "operations": trial["modification_plan"],
         "preview": get_recipe_summary(trial["draft_recipe"]),
         "notes": notes,
+        "consistency": {"status": "passed", "semantic_checks": checked},
     }
     proposal = {
         **public,
         "recipe_id": review["recipe_id"],
         "base_recipe_version": review["recipe_version"],
+        "request": s["payload"].get("message") or s.get("adaptation_request", ""),
         "history": export_history(trial["recipe_history"]),
+        "snapshot_key": _recipe_key(revised),
         "results": trial["tool_results"],
     }
     return show(
         "modification_proposal",
-        trial["response"],
+        "Would you like to apply these changes?\n" + trial["response"].partition("\n")[2],
         public,
         pending_request=None,
         pending_proposal=proposal,
@@ -332,9 +360,19 @@ def control(s: CustomState, runtime: Runtime[RecipeCatalog]) -> dict:
         )
     if event == "back_to_review" or (event == "cancel" and s["phase"] in {INGREDIENTS, TIME}):
         return show("recipe_preview", "Recipe details", get_recipe_summary(draft(s)), phase=REVIEW)
+    if event == "confirm_serving_baseline":
+        return show(
+            "numeric_input",
+            f"Starting yield confirmed as {payload['servings']} servings. How many would you like to make?",
+            {"field": "servings", "min": 1},
+            serving_baseline={**payload, "provenance": "user_confirmed"},
+        )
     if event == "set_servings":
         history = restore_history(s["recipe_history"])
-        operations = [{"operation": "scale_servings", "target_servings": payload["servings"]}]
+        edit = {"operation": "scale_servings", "target_servings": payload["servings"]}
+        if serving_count(history.draft_recipe) is None:
+            edit["base_servings"] = confirmed_baseline(s)
+        operations = [edit]
         results = []
         history.apply_plan(
             {"modifications": operations, "requires_clarification": False}, tool_results=results
@@ -374,6 +412,8 @@ def control(s: CustomState, runtime: Runtime[RecipeCatalog]) -> dict:
             "Back to discovery.",
             phase=DISCOVERY,
             recipe_history=None,
+            recipe_enrichment=None,
+            serving_baseline=None,
             missing_names=[],
             missing_ingredient_ids=[],
             available_time_minutes=None,
@@ -397,6 +437,16 @@ def control(s: CustomState, runtime: Runtime[RecipeCatalog]) -> dict:
             fits_draft(s, catalog, s["available_time_minutes"]),
             "Time limit unresolved.",
         )
+        if serving_count(draft(s)) is None and not confirmed_baseline(s):
+            return show(
+                "numeric_input",
+                "The recipe gives no serving count. Confirm the starting yield before scaling."
+                if draft(s).recipe.servings is None
+                else "The recipe gives an uncertain yield. Confirm a starting serving count before scaling.",
+                {"field": "base_servings", "min": 1},
+                phase=SERVINGS,
+                checklist_for=None,
+            )
         return show(
             "numeric_input",
             "How many servings?",
@@ -409,6 +459,22 @@ def control(s: CustomState, runtime: Runtime[RecipeCatalog]) -> dict:
         if proposal.get("kind") == "adaptation":
             return {"branch": "finish", "recommendations": [], **commit_adaptation(s)}
         history = restore_history(proposal["history"])
+        revised = history.draft_recipe
+        validate_consistency(draft(s), revised)
+        if proposal.get("snapshot_key") and _recipe_key(revised) != proposal["snapshot_key"]:
+            raise ValueError(
+                "This recipe differs from the preview. Review it again before approving."
+            )
+        check_restrictions(
+            revised,
+            {
+                **s["preferences"],
+                "unavailable_ingredients": [
+                    *s["preferences"].get("unavailable_ingredients", []),
+                    *s.get("missing_names", []),
+                ],
+            },
+        )
         results = proposal["results"]
     elif event in {"undo", "redo"}:
         history = restore_history(s["recipe_history"])
@@ -421,7 +487,7 @@ def control(s: CustomState, runtime: Runtime[RecipeCatalog]) -> dict:
         raise ValueError(f"Unsupported review event: {event}")
     return show(
         "recipe_preview",
-        f"Draft V{history.current_version}",
+        "Recipe updated.",
         get_recipe_summary(history.draft_recipe),
         recipe_history=export_history(history),
         pending_proposal=None,
@@ -439,7 +505,7 @@ def finish(s: CustomState, runtime: Runtime[RecipeCatalog]) -> dict:
     log = list(s["conversation_history"])
     if s["event"] == "user_message":
         log.append({"role": "user", "content": s["payload"]["message"]})
-    log.append({"role": "assistant", "content": s["response"]["message"]})
+    log.append({"role": "assistant", "content": response["message"]})
     return {"conversation_history": log, "response": response}
 
 
@@ -475,6 +541,7 @@ def customize(s: CookMateState, event: str, *, catalog: RecipeCatalog, **payload
             and event
             in {
                 "set_servings",
+                "confirm_serving_baseline",
                 "confirm_checklist",
                 "back_to_review",
                 "user_message",

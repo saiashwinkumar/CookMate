@@ -11,6 +11,7 @@ from cookmate_schema import StructuredRecipe
 from src.config import settings
 from src.ingestion.extraction import load_structured_recipes
 from src.retrieval.embeddings import prepare_chunks
+from src.schemas.modifications import AdaptationObjective
 from src.schemas.search import RecipeSearchCriteria
 from src.tools.substitutions import prepare_substitutions
 
@@ -113,174 +114,328 @@ def load_catalog(client: QdrantClient, *, verified: dict | None = None) -> Recip
     )
 
 
+def _adaptation_terms(text: str) -> set[str]:
+    """Ignore common request words when comparing culinary content."""
+    from src.utils.text import _words
+
+    common = {
+        "about",
+        "alternative",
+        "also",
+        "available",
+        "better",
+        "change",
+        "cook",
+        "cooking",
+        "could",
+        "current",
+        "dish",
+        "different",
+        "equipment",
+        "fresh",
+        "from",
+        "have",
+        "ingredient",
+        "instead",
+        "into",
+        "make",
+        "method",
+        "minute",
+        "missing",
+        "much",
+        "need",
+        "omit",
+        "only",
+        "option",
+        "other",
+        "recipe",
+        "remove",
+        "replace",
+        "same",
+        "should",
+        "some",
+        "style",
+        "substitute",
+        "swap",
+        "than",
+        "that",
+        "them",
+        "then",
+        "this",
+        "their",
+        "time",
+        "using",
+        "variation",
+        "want",
+        "what",
+        "when",
+        "with",
+        "without",
+        "would",
+    }
+    return {
+        word.rstrip("s")
+        for word in _words(text)
+        if len(word) >= 3 and word.rstrip("s") not in common
+    }
+
+
 def adaptation_evidence(
     catalog: RecipeCatalog,
     recipe_id: int | str,
     recipe: StructuredRecipe,
     request: str,
     *,
-    deeper: bool = False,
+    objective: AdaptationObjective | None = None,
 ) -> list[dict]:
-    """Find nearby variations and relevant culinary references for this specific edit."""
-    import re
+    """Find evidence for a planned goal, with no vector search for routine edits."""
+    import httpx
+    import ollama
+    from qdrant_client.http.exceptions import (
+        ResponseHandlingException,
+        UnexpectedResponse,
+    )
 
     from src.retrieval.qdrant import search
     from src.tools.ingredients import _mentions, _name_index
-    from src.utils.text import _words
 
-    index = _name_index(recipe)
-    items = [recipe.ingredients[n] for n in sorted(_mentions(index, request))]
-    ids = {i.ingredient_id for i in items if i.ingredient_id}
-    actions = [s.action for s in recipe.instructions if ids.intersection(s.ingredient_ids or [])]
     title = recipe.recipe.name or ""
+    index = _name_index(recipe)
+    focus = " ".join(objective.focus) if objective else ""
+    target_items = [recipe.ingredients[n] for n in sorted(_mentions(index, f"{request} {focus}"))]
+    ingredient_ids = {item.ingredient_id for item in target_items if item.ingredient_id is not None}
+    step_ids = set(objective.step_ids) if objective else set()
+    actions = [
+        step.action
+        for step in recipe.instructions
+        if step.step_id in step_ids or ingredient_ids.intersection(step.ingredient_ids or [])
+    ]
+    question = (objective.lookup_question or objective.goal) if objective else request
+    method = (
+        " ".join(filter(None, (objective.current_method, objective.proposed_method)))
+        if objective
+        else ""
+    )
+    specific = _adaptation_terms(
+        f"{focus} {method} {question} {' '.join(item.name for item in target_items)}"
+    )
+    dish = _adaptation_terms(title)
+    step_terms = _adaptation_terms(" ".join(actions))
+    evidence: list[dict] = []
+    seen = set()
 
-    def tokens(t):
-        return {w.rstrip("s") for w in _words(t) if len(w) >= 4}
-
-    stops = {
-        "with",
-        "without",
-        "south",
-        "north",
-        "indian",
-        "recipe",
-        "style",
-        "fresh",
-        "chopped",
-        "ground",
-        "medium",
-        "small",
-        "leaf",
-        "leave",
-        "some",
-        "then",
-        "until",
-        "have",
-        "don't",
-        "from",
-        "them",
-        "minute",
-        "that",
-        "this",
-        "into",
-        "cooking",
-        "cook",
-        "instead",
-        "replace",
-        "substitute",
-        "make",
-        "only",
-        "missing",
-        "ingredient",
-        "want",
-        "change",
-        "what",
-        "available",
-        "would",
-        "need",
-        "also",
-        "omit",
-        "remove",
-        "dish",
-        "their",
-        "using",
-        "like",
-        "could",
-        "should",
-        "salt",
-        "taste",
-    }
-    dish = tokens(title) - stops
-    targets = tokens(" ".join([request, *[i.name for i in items]])) - stops
-    method = tokens(" ".join(actions)) - stops - targets
-    evidence = []
-
-    def include(kind, name, text, **meta):
-        evidence.append(
-            {"number": len(evidence) + 1, "kind": kind, "title": name, "text": text[:620], **meta}
-        )
+    def include(kind, name, text, **metadata):
+        key = (metadata.get("source"), name, text[:950])
+        if key not in seen:
+            seen.add(key)
+            evidence.append(
+                {
+                    "number": len(evidence) + 1,
+                    "kind": kind,
+                    "title": name,
+                    "text": text[:950],
+                    **metadata,
+                }
+            )
 
     for (rid, original, replacement), note in catalog.reviewed_swaps.items():
         if (
             rid == recipe_id
-            and any(i.name.casefold() == original for i in items)
-            and (
-                replacement in request.casefold()
-                or re.search(r"\b(?:replacement|substitute|alternative|swap)\b", request, re.I)
-            )
+            and any(item.name.casefold() == original for item in target_items)
+            and (replacement in request.casefold() or replacement in focus.casefold())
         ):
             include(
                 "reviewed", f"{original} → {replacement}", f"{original} → {replacement}. {note}"
             )
-            if len(evidence) >= 3:
+            if len(evidence) == 2:
                 break
-    others = [
-        (len(dish & tokens(other.recipe.name or "")), other)
-        for rid, other in catalog.recipes.items()
-        if rid != recipe_id
-    ]
-    for overlap, other in sorted(others, key=lambda t: -t[0])[:2]:
-        if overlap:
+
+    if objective is None or objective.lookup == "none":
+        return evidence
+
+    def relevant(name: str, text: str, *, comparable: bool) -> bool:
+        title_terms = _adaptation_terms(name)
+        terms = title_terms | _adaptation_terms(text)
+        anchors = specific & terms
+        if not anchors:
+            return False
+        same_dish = bool(dish & title_terms)
+        corroboration = (step_terms | dish) & terms
+        if comparable:
+            # A generic title match or a shared ingredient by itself says little about this use.
+            return (same_dish and bool(anchors - dish)) or (
+                len(anchors) >= 2 and bool(corroboration - anchors)
+            )
+        return bool(anchors & title_terms) or len(anchors) >= 2 or bool(corroboration - anchors)
+
+    if objective.lookup in {"recipes", "both"}:
+        comparable = []
+        for rid, other in catalog.recipes.items():
+            if rid == recipe_id or (
+                recipe.metadata.revision_id is not None and other.metadata == recipe.metadata
+            ):
+                continue
+            name = other.recipe.name or "Untitled recipe"
+            text = (
+                f"Servings: {other.recipe.servings or 'unknown'}. "
+                + "; ".join(
+                    " ".join(filter(None, (item.quantity, item.unit, item.name)))
+                    for item in other.ingredients
+                )
+                + ". "
+                + " ".join(step.action for step in other.instructions)
+            )
+            if relevant(name, text, comparable=True):
+                comparable.append((len(specific & _adaptation_terms(text)), name, text, other))
+        for _, name, text, other in sorted(comparable, key=lambda row: row[0], reverse=True)[:2]:
             include(
                 "catalog",
-                other.recipe.name,
-                ", ".join(i.name for i in other.ingredients)
-                + ". "
-                + " ".join(s.action for s in other.instructions),
+                name,
+                text,
                 source=other.metadata.source,
                 revision_id=other.metadata.revision_id,
             )
 
-    alternate = bool(
-        re.search(
-            r"\b(?:variation|instead|replace|substitute|swap|alternative|without)\b", request, re.I
-        )
-    )
-    if catalog.client is None or not (
-        deeper
-        or alternate
-        or re.search(
-            r"\b(?:technique|thicken|bind|rise|equipment|oven|bake|steam|fry|batter|texture|double|triple)\b",
-            request,
-            re.I,
-        )
-    ):
+    if catalog.client is None:
         return evidence
-    query = f"{title}. {request[:300]}. {' '.join(actions)[:190]} Ingredient function and compatible alternatives."
-    collections = [settings.CULINARY_COLLECTION]
-    if alternate or deeper:
-        collections.append(settings.RAG_RECIPE_COLLECTION)
-    for collection in collections:
+    query = f"{title}. {question[:300]}. {focus[:180]}. {method[:140]}. {' '.join(actions)[:260]}"
+    collections = {
+        "both": [settings.CULINARY_COLLECTION, settings.RAG_RECIPE_COLLECTION],
+        "culinary": [settings.CULINARY_COLLECTION],
+        "recipes": [settings.RAG_RECIPE_COLLECTION],
+    }
+    for collection in collections[objective.lookup]:
+        comparable = collection == settings.RAG_RECIPE_COLLECTION
+        try:
+            hits = search(catalog.client, collection, query, k=settings.RETRIEVAL_TOP_K)
+        except (
+            ConnectionError,
+            httpx.HTTPError,
+            ollama.ResponseError,
+            ResponseHandlingException,
+            UnexpectedResponse,
+            ValueError,
+        ):
+            continue
         count = 0
-        for hit in search(catalog.client, collection, query, k=settings.RETRIEVAL_TOP_K):
-            row = hit.payload
-            text = row["text"][:620]
-            words = tokens(row["title"] + " " + text)
-            same_dish = bool(dish & tokens(row["title"]))
-            if collection == settings.RAG_RECIPE_COLLECTION:
-                if row.get("pageid") == recipe_id or not same_dish:
-                    continue
-            elif not (
-                targets & words
-                and (
-                    method & words
-                    or dish & words
-                    or targets & tokens(row["title"])
-                    or len(targets & words) >= 2
+        for hit in hits:
+            row = hit.payload or {}
+            name, text = row.get("title"), row.get("text")
+            if (
+                not name
+                or not text
+                or (
+                    comparable
+                    and (
+                        row.get("pageid") == recipe_id
+                        or recipe.metadata.revision_id is not None
+                        and row.get("revision_id") == recipe.metadata.revision_id
+                    )
                 )
             ):
                 continue
+            if not relevant(name, text[:950], comparable=comparable):
+                continue
+            before = len(evidence)
             include(
                 row.get("kind", "recipe"),
-                row["title"],
+                name,
                 text,
                 **{
                     k: row[k]
-                    for k in ("source", "key", "license", "credit", "application", "limitations")
+                    for k in (
+                        "source",
+                        "key",
+                        "license",
+                        "credit",
+                        "application",
+                        "limitations",
+                        "revision_id",
+                    )
                     if k in row
                 },
             )
-            count += 1
+            count += len(evidence) - before
             if count == 2:
                 break
     return evidence
+
+
+def enrichment_evidence(
+    catalog: RecipeCatalog, recipe_id: int | str, recipe: StructuredRecipe
+) -> list[dict]:
+    """Return comparable batches and relevant culinary context for enrichment."""
+    from src.utils.text import _words
+
+    def ingredient_names(item: StructuredRecipe) -> set[str]:
+        return {ingredient.name.casefold() for ingredient in item.ingredients}
+
+    names = ingredient_names(recipe)
+    title = set(_words(recipe.recipe.name or "")) - {"with", "and", "the", "style"}
+    candidates = []
+    for other_id, other in catalog.recipes.items():
+        if other_id == recipe_id or (
+            recipe.metadata.revision_id is not None and other.metadata == recipe.metadata
+        ):
+            continue
+        overlap = names & ingredient_names(other)
+        title_overlap = title & set(_words(other.recipe.name or ""))
+        if (title_overlap and overlap) or len(overlap) >= 3:
+            candidates.append((bool(title_overlap), len(overlap), other))
+
+    evidence = [
+        {
+            "kind": "comparable_recipe",
+            "title": other.recipe.name or "Untitled recipe",
+            "source": other.metadata.source,
+            "revision_id": other.metadata.revision_id,
+            "text": (
+                f"Stated servings: {other.recipe.servings or 'unknown'}. "
+                + "; ".join(
+                    " ".join(filter(None, (i.quantity, i.unit, i.name))) for i in other.ingredients
+                )[:650]
+                + ". "
+                + " ".join(step.action for step in other.instructions)[:450]
+            ),
+        }
+        for _, _, other in sorted(candidates, key=lambda row: row[:2], reverse=True)[:2]
+    ]
+    if catalog.client is not None:
+        import httpx
+        import ollama
+        from qdrant_client.http.exceptions import (
+            ResponseHandlingException,
+            UnexpectedResponse,
+        )
+
+        from src.retrieval.qdrant import search
+
+        query = (
+            f"{recipe.recipe.name or ''}. Practical cooking cues, heat and technique for "
+            + " ".join(step.action for step in recipe.instructions)[:600]
+        )
+        try:
+            hits = search(catalog.client, settings.CULINARY_COLLECTION, query, k=3)
+        except (
+            ConnectionError,
+            httpx.HTTPError,
+            ollama.ResponseError,
+            ResponseHandlingException,
+            UnexpectedResponse,
+            ValueError,
+        ):
+            # The indexed collection or the local embedding service may be unavailable.
+            hits = []
+        for hit in hits:
+            row = hit.payload
+            evidence.append(
+                {
+                    **{
+                        key: row[key]
+                        for key in ("kind", "title", "source", "credit", "license")
+                        if key in row
+                    },
+                    "text": row["text"][:1000],
+                }
+            )
+    return [{"number": i, **entry} for i, entry in enumerate(evidence, 1)]

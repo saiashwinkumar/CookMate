@@ -69,7 +69,7 @@ class AgentReviewTests(unittest.TestCase):
         tools = AgentTools(recipes=pool)
         with (
             patch.object(random, "choice", return_value=other) as choose,
-            patch.object(ollama, "chat") as chat,
+            patch.object(ollama.Client, "chat") as chat,
             patch.object(ollama, "embed") as embed,
         ):
             update = recommend_recipe(self.s, tools=tools)
@@ -288,10 +288,14 @@ class AgentReviewTests(unittest.TestCase):
                 self.assertEqual(self.s["tool_results"], [])
 
     def test_decision_contract_and_invalid_output(self):
+        from src.schemas.cooking import ADVICE_INTENTS, CHANGE_INTENTS
+
         intents = AgentDecision.model_json_schema()["properties"]["intent"]["enum"]
         self.assertEqual(
             set(intents),
             {
+                *ADVICE_INTENTS,
+                *CHANGE_INTENTS,
                 "modify_recipe",
                 "ask_question",
                 "clarify",

@@ -1,7 +1,7 @@
 """Cooking progress and timers bound to an approved recipe snapshot."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Literal, get_args
 from uuid import uuid4
 
 from pydantic import Field, field_validator, model_validator
@@ -9,16 +9,47 @@ from pydantic import Field, field_validator, model_validator
 from cookmate_schema import RecipeSchemaModel, StructuredRecipe
 from src.utils.clock import _now
 
+AdviceIntent = Literal[
+    "general_question",
+    "ingredient_information",
+    "quantity_guidance",
+    "technique",
+    "doneness",
+    "adaptation_feasibility",
+    "follow_up",
+    "explore_option",
+    "approval",
+    "rejection",
+]
+ChangeIntent = Literal["adaptation", "ingredient_unavailability", "flavour_preference"]
+ADVICE_INTENTS = frozenset(get_args(AdviceIntent))
+CHANGE_INTENTS = frozenset(get_args(ChangeIntent))
+
+
+class StartingAmount(RecipeSchemaModel):
+    """Advisory estimate for an unmeasured ingredient in the current step."""
+
+    ingredient: str
+    step_id: int = Field(gt=0)
+    quantity: str
+    unit: Literal["tsp", "tbsp", "mL", "g", "cup"]
+    application: Literal["coating", "seasoning", "garnish", "pan_cooking_medium"]
+    cue: str
+
 
 class CookingIntent(RecipeSchemaModel):
     """Free text can request information or report a problem, never authorize actions."""
 
-    intent: Literal["question", "problem", "adaptation"]
+    intent: Literal[AdviceIntent, ChangeIntent, "question", "problem", "recovery", "clarify"]
+    answer: str | None = None
+    needs_retrieval: bool = False
+    estimate: StartingAmount | None = None
 
 
 class CookingAnswer(RecipeSchemaModel):
     answer: str
     source_numbers: list[int]
+    estimate: StartingAmount | None = None
 
 
 class RecoveryAssessment(RecipeSchemaModel):
@@ -27,6 +58,15 @@ class RecoveryAssessment(RecipeSchemaModel):
     options: list[str] = Field(max_length=3)
     reason: str
     source_numbers: list[int]
+
+
+class InstructionTip(RecipeSchemaModel):
+    step_id: int = Field(gt=0)
+    tip: str = Field(max_length=180)
+
+
+class InstructionTips(RecipeSchemaModel):
+    tips: list[InstructionTip]
 
 
 class CookingTimer(RecipeSchemaModel):
@@ -61,6 +101,8 @@ class CookingSession(RecipeSchemaModel):
     completed_steps: list[int] = Field(default_factory=list)
     active_steps: list[int] = Field(default_factory=list)
     available_next_steps: list[int] = Field(default_factory=list)
+    instruction_tips: list[InstructionTip] = Field(default_factory=list)
+    tips_version: int | None = None
     active_timers: list[CookingTimer] = Field(default_factory=list)
     ingredients_consumed: list[dict] = Field(default_factory=list)
     modification_history: list[dict] = Field(default_factory=list)

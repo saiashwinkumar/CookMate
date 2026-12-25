@@ -29,6 +29,8 @@ class CookMateState(TypedDict):
     recommendations: list[dict]
     seen_recipe_ids: list[int | str]
     recipe_history: dict | None
+    recipe_enrichment: dict | None
+    serving_baseline: dict | None
     pending_request: dict | None
     pending_proposal: dict | None
     missing_ingredient_ids: list[int]
@@ -94,6 +96,8 @@ def initialise_cookmate_state(session_id: str | None = None) -> CookMateState:
         recommendations=[],
         seen_recipe_ids=[],
         recipe_history=None,
+        recipe_enrichment=None,
+        serving_baseline=None,
         pending_request=None,
         pending_proposal=None,
         missing_ingredient_ids=[],

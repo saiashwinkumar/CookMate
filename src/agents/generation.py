@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping, Sequence
 
-import ollama
+from src.llm.client import chat
 from qdrant_client import models
 
 from cookmate_schema import StructuredRecipe
@@ -13,8 +13,8 @@ from src.prompts.generation import ANSWER_RECIPE, recipe_question
 
 def generate_answer(query: str, hits: Sequence[models.ScoredPoint]) -> Mapping:
     """Generate a response using only the first retrieved sources."""
-    return ollama.chat(
-        model=settings.LLM_MODEL,
+    return chat(
+        task="recipe_answer",
         messages=[
             {"role": "system", "content": ANSWER_RECIPE},
             {"role": "user", "content": recipe_question(query, hits[: settings.RAG_SOURCE_COUNT])},

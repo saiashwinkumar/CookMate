@@ -7,7 +7,7 @@ from pydantic import Field, PrivateAttr, ValidationError, model_validator
 from typing_extensions import TypedDict
 
 from cookmate_schema import RecipeSchemaModel, StructuredRecipe
-from src.schemas.cooking import CookingSession
+from src.schemas.cooking import AdviceIntent, ChangeIntent, CookingSession
 from src.schemas.modifications import Modification, ModificationPlan
 
 if TYPE_CHECKING:
@@ -19,6 +19,8 @@ Operation = Modification  # Same typed operations used by ModificationPlan and R
 
 class AgentDecision(RecipeSchemaModel):
     intent: Literal[
+        AdviceIntent,
+        ChangeIntent,
         "modify_recipe",
         "ask_question",
         "clarify",

@@ -1,11 +1,15 @@
 """Shared review and cooking state, approval transitions and public display responses."""
 
+import logging
 import re
 from copy import deepcopy
+from datetime import datetime
 from uuid import uuid4
 
-from src.agents.planner import assess_adaptation, correct_step
+from src.agents.guidance import prepare_tips
+from src.agents.planner import assess_adaptation, repair_adaptation, review_consistency
 from src.agents.review import pan_hazard
+from src.ingestion.enrichment import applicable_enrichment, serving_count
 from src.retrieval.catalog import RecipeCatalog
 from src.schemas.events import (
     COOK,
@@ -23,17 +27,24 @@ from src.schemas.events import (
 from src.schemas.modifications import AdaptationDecision
 from src.schemas.review import AgentState, initialise_agent_state
 from src.schemas.state import CookMateState, initialise_cookmate_state
-from src.tools.edits import StaleIngredientReference, adapt_recipe, scheduled_minutes
+from src.tools.consistency import RecipeConsistencyError, validate_consistency
+from src.tools.edits import adapt_recipe, scheduled_minutes
 from src.tools.history import export_history, restore_history
 from src.tools.ingredients import _ingredient, _mentions, _name_index
+from src.tools.scheduling import cooking_schedule
 from src.tools.sessions import (
     cooking_tasks,
     export_cooking_session,
     restore_cooking_session,
     revise_session,
 )
-from src.tools.summary import get_recipe_summary
-from src.tools.validation import _contains, unsafe_change, validate_adaptation
+from src.tools.summary import _recipe_key, get_recipe_summary
+from src.tools.validation import (
+    AdaptationIssue,
+    _contains,
+    unsafe_change,
+    validate_adaptation,
+)
 from src.workflows.review import _sync_review
 
 
@@ -68,20 +79,33 @@ def review_update(review: AgentState) -> dict:
     }
 
 
-def cooking_state(review: AgentState) -> CookMateState:
+def cooking_state(review: AgentState, *, context: CookMateState | None = None) -> CookMateState:
     """Continue the exact approved conversation in the cooking graph."""
     session = review["cooking_session"]
     if review["status"] != "approved" or session is None:
         raise ValueError("Approve the recipe before entering the cooking graph.")
     state = initialise_cookmate_state(review["session_id"])
-    state.update(
-        review_update(review), phase="cooking", cooking_session=export_cooking_session(session)
-    )
+    if context is not None:
+        if context["session_id"] != session.session_id:
+            raise ValueError("Review context belongs to a different session.")
+        for key in (
+            "preferences",
+            "available_equipment",
+            "available_time_minutes",
+            "missing_names",
+            "role_assessments",
+            "recipe_enrichment",
+            "serving_baseline",
+        ):
+            state[key] = deepcopy(context.get(key))
+    state.update(review_update(review), phase="cooking")
     state.update(
         event="start_cooking",
         payload={"recipe_id": session.recipe_id, "version": session.recipe_version},
-        response={"type": "cooking_tasks", "message": review["response"] or "Ready to cook."},
+        response={"type": "cooking_tasks", "message": "Ready to cook."},
     )
+    prepare_tips(state, session)
+    state["cooking_session"] = export_cooking_session(session)
     state["response"] = render_response(state)
     return state
 
@@ -97,10 +121,10 @@ def _cooking_actions(s: CookMateState) -> list[str]:
             actions.append("accept_proposal")
         actions.extend(["reject_proposal", "cancel"])
     else:
-        if running:
+        if running and session["current_step"] not in session["completed_steps"]:
             if session["active_steps"]:
                 actions.append("complete_step")
-            if session["available_next_steps"]:
+            if session["available_next_steps"] or len(session["active_steps"]) > 1:
                 actions.append("start_step")
             if session["active_steps"]:
                 actions.append("start_timer")
@@ -138,13 +162,26 @@ def fits_draft(s: CookMateState, catalog: RecipeCatalog | None, minutes: int | N
     return bool(catalog and catalog.fits_time(history["recipe_id"], minutes))
 
 
+def confirmed_baseline(s: CookMateState) -> int | None:
+    """A confirmed starting batch count is valid only for that exact draft."""
+    history, baseline = s["recipe_history"], s.get("serving_baseline")
+    if (
+        history
+        and baseline
+        and (baseline["recipe_id"], baseline["version"])
+        == (history["recipe_id"], history["current"])
+    ):
+        return baseline["servings"]
+    return None
+
+
 def available_actions(s: CookMateState, catalog: RecipeCatalog | None = None) -> list[str]:
     """Offer controls that the current phase and outstanding decisions can handle."""
     phase = s["phase"]
     if phase == ENDED:
         return []
     if phase == DONE:
-        return ["end_session"]
+        return ["end_session"] if s.get("feedback") else ["submit_feedback", "end_session"]
     if phase == COOK:
         return _cooking_actions(s)
     if s["pending_proposal"]:
@@ -160,7 +197,13 @@ def available_actions(s: CookMateState, catalog: RecipeCatalog | None = None) ->
     if phase == TIME:
         return ["submit_time", "cancel"]
     if phase == SERVINGS:
-        return ["set_servings", "back_to_review", "user_message"]
+        recipe = restore_history(s["recipe_history"]).draft_recipe
+        action = (
+            "set_servings"
+            if serving_count(recipe) is not None or confirmed_baseline(s)
+            else "confirm_serving_baseline"
+        )
+        return [action, "back_to_review", "user_message"]
     history = s["recipe_history"]
     if phase == FINAL:
         ref = {"recipe_id": history["recipe_id"], "version": history["current"]}
@@ -194,12 +237,29 @@ def available_actions(s: CookMateState, catalog: RecipeCatalog | None = None) ->
     raise ValueError(f"Unknown session phase {phase!r}.")
 
 
-def render_response(s: CookMateState, catalog: RecipeCatalog | None = None) -> dict:
+def conversational_message(message: str) -> str:
+    """Keep common citation formats in metadata, out of the cook's answer."""
+    message = re.sub(r"\[([^\]\n]+)\]\(https?://[^\s)]+\)", r"\1", message)
+    message = re.sub(r" ?\[(?:sources?\s*)?\d+(?:\s*,\s*\d+)*\]", "", message, flags=re.I)
+    return re.sub(r"https?://[^\s<>]+", "", message).strip()
+
+
+def render_response(
+    s: CookMateState, catalog: RecipeCatalog | None = None, *, now: datetime | None = None
+) -> dict:
     """Render the post-turn state without leaking draft history or model internals."""
     reply = s["response"]
     data = dict(reply.get("data") or {})
-    if reply["type"] == "cooking_tasks":
+    if s["phase"] == COOK:
         session = s.get("session") or restore_cooking_session(s["cooking_session"])
+        data["schedule"] = cooking_schedule(
+            session,
+            now=now,
+            equipment=s.get("available_equipment"),
+            unavailable=tuple(s["preferences"].get("unavailable_equipment", [])),
+            pending=bool(s.get("pending_request") or s.get("pending_proposal")),
+        )
+    if reply["type"] == "cooking_tasks":
         data.update(
             current_step=session.current_step,
             active_steps=session.active_steps,
@@ -219,6 +279,20 @@ def render_response(s: CookMateState, catalog: RecipeCatalog | None = None) -> d
         "preparation_overview",
     }:
         data.update(recipe_id=history["recipe_id"], version=history["current"])
+    if history and s["phase"] not in {DISCOVERY, ENDED}:
+        recipe = s["session"].recipe if s.get("session") else restore_history(history).draft_recipe
+        if (report := applicable_enrichment(s, recipe)) is not None:
+            data["enrichment"] = {
+                "findings": report["findings"],
+                "sources": report["sources"],
+            }
+        if s["phase"] == SERVINGS:
+            data["serving_baseline"] = confirmed_baseline(s)
+            if s["response"]["type"] == "numeric_input" and serving_count(recipe) is None:
+                data.update(recipe_id=history["recipe_id"], version=history["current"])
+        if baseline := s.get("serving_baseline"):
+            if baseline["recipe_id"] == history["recipe_id"]:
+                data["baseline_confirmation"] = baseline
     proposal = s["pending_proposal"]
     if proposal and reply["type"] not in {"modification_proposal", "recovery_proposal"}:
         public_keys = (
@@ -241,7 +315,10 @@ def render_response(s: CookMateState, catalog: RecipeCatalog | None = None) -> d
     if any(s["phase"] not in RULES[action][1] for action in actions):
         raise ValueError("Response contains an action outside the current phase.")
     return GraphResponse(
-        type=reply["type"], message=reply["message"], data=data, available_actions=actions
+        type=reply["type"],
+        message=conversational_message(reply["message"]),
+        data=data,
+        available_actions=actions,
     ).model_dump(mode="json")
 
 
@@ -284,7 +361,7 @@ def _constraints(s: CookMateState, recipe, message: str) -> dict:
     }
 
 
-def _stage_revision(state, plan, request, evidence):
+def _stage_revision(state, plan, request, evidence, *, preview: bool = True):
     """Run the same checks on a private preview and again against the approval checkpoint."""
     history = restore_history(state["recipe_history"])
     before = history.draft_recipe
@@ -310,14 +387,36 @@ def _stage_revision(state, plan, request, evidence):
         equipment=state["available_equipment"],
     )
     budget = state.get("available_time_minutes")
-    if budget is not None and (scheduled_minutes(candidate) or 0) > budget:
-        raise ValueError("The revised schedule exceeds your time limit.")
+
+    def schedule(recipe):
+        return [(step.step_id, step.duration, step.dependencies) for step in recipe.instructions]
+
+    if budget is not None and (
+        state.get("event") == "submit_time"
+        or plan.recommended_action == "modify_technique"
+        or schedule(before) != schedule(candidate)
+    ):
+        elapsed = scheduled_minutes(candidate)
+        if elapsed is None:
+            raise AdaptationIssue(
+                "missing_information",
+                "The revised schedule has an unknown duration.",
+                "How long do the remaining untimed steps usually take?",
+            )
+        if elapsed > budget:
+            raise AdaptationIssue(
+                "feasibility",
+                "The revised schedule exceeds your time limit.",
+                "Can you allow more time or would you prefer a quicker dish?",
+            )
+    concerns = validate_consistency(before, candidate)
     history.save_draft(candidate, plan.user_explanation)
     session = None
     if state["phase"] == COOK:
         history.approve(expected_version=history.current_version)
         session = revise_session(restore_cooking_session(state["cooking_session"]), history)
-    return history, session
+    checked = review_consistency(candidate, concerns) if preview else 0
+    return history, session, checked
 
 
 def plan_adaptation(s: CookMateState, catalog: RecipeCatalog, message: str) -> dict:
@@ -360,32 +459,37 @@ def plan_adaptation(s: CookMateState, catalog: RecipeCatalog, message: str) -> d
         }
         return reply("clarification", explanation or question, pending_request=prompt)
 
-    plan = None
-    try:
-        plan, evidence = assess_adaptation(state, recipe, request, catalog)
+    def record_plan(plan, evidence):
         decision = plan.model_dump(mode="json", exclude_none=True)
         decision["instruction_changes"] = [
             r.model_dump(mode="json") for r in plan.instruction_changes
         ]
         decision["evidence_basis"] = "retrieved" if evidence else "general_culinary_knowledge"
         base["decision"] = decision
+        roles = [
+            *plan.changes,
+            *(item for group in plan.compound_replacements for item in group.originals),
+        ]
         base["role_assessments"] = {
             "version": h["current"],
             "roles": [
-                c.model_dump(include={"ingredient", "primary_role", "functional_roles"})
-                for c in plan.changes
+                item.model_dump(include={"ingredient", "primary_role", "functional_roles"})
+                for item in roles
             ],
         }
+        return decision
+
+    def stage(plan, evidence):
         if unsafe_change(plan.model_dump_json()):
-            return reply("text", "I can’t verify a safe way to do that.", {"severity": "warning"})
-        if plan.recommended_action == "request_clarification":
-            return clarify(plan.clarification_question, plan.user_explanation)
-        if plan.recommended_action in {"decline_modification", "suggest_alternative_recipe"}:
-            return reply("text", plan.user_explanation, {"adaptation": decision})
+            raise AdaptationIssue("safety", "The proposal contained an unsafe change.")
         introduced = {
             c.replacement.name.casefold() if c.replacement else c.ingredient.casefold()
             for c in plan.changes
             if c.action in {"add_ingredient", "substitute"}
+        } | {
+            part.name.casefold()
+            for group in plan.compound_replacements
+            for part in group.replacements
         }
         extra = []
         for step in plan.instruction_changes:
@@ -398,48 +502,85 @@ def plan_adaptation(s: CookMateState, catalog: RecipeCatalog, message: str) -> d
                     extra.append(name)
         if extra:
             options = ", ".join(dict.fromkeys(extra))
-            return clarify(
+            raise AdaptationIssue(
+                "missing_information",
+                "An instruction uses an undeclared ingredient.",
                 f"Which of these do you have available — {options}?",
-                "A variation could work, but it uses ingredients outside the current recipe.",
             )
+        return _stage_revision(state, plan, request, evidence)
+
+    try:
+        plan, evidence = assess_adaptation(state, recipe, request, catalog)
+        decision = record_plan(plan, evidence)
+        if unsafe_change(plan.model_dump_json()):
+            raise AdaptationIssue("safety", "The proposal contained an unsafe change.")
+        if plan.recommended_action == "request_clarification":
+            return clarify(plan.clarification_question, plan.user_explanation)
+        if plan.recommended_action in {"decline_modification", "suggest_alternative_recipe"}:
+            data = {"adaptation": decision}
+            if plan.failure_reason == "safety":
+                data["severity"] = "warning"
+            return reply("text", plan.user_explanation, data)
         try:
-            history, session = _stage_revision(state, plan, request, evidence)
-        except StaleIngredientReference as exc:
-            if not catalog.client or not any(
-                c.action in {"omit", "substitute"} for c in plan.changes
-            ):
+            history, session, semantic_checks = stage(plan, evidence)
+        except ValueError as exc:
+            if isinstance(exc, AdaptationIssue) and exc.kind != "technical":
                 raise
-            plan = correct_step(recipe, plan, exc.step_id)
-            decision["instruction_changes"] = [
-                r.model_dump(mode="json") for r in plan.instruction_changes
-            ]
-            history, session = _stage_revision(state, plan, request, evidence)
-    except ValueError as exc:
-        # A failed proposed variation must not leave an invalid instruction as a user task.
-        if (
-            plan
-            and plan.recommended_action == "suggest_variation"
-            and not plan.preserves_dish_identity
-        ):
-            affected = ", ".join(
-                c.ingredient for c in plan.changes if c.action in {"omit", "substitute"}
+            plan, evidence = repair_adaptation(
+                state, recipe, request, plan, evidence, str(exc)[:1200]
             )
-            if affected:
-                return clarify(
-                    "Which other ingredients do you have for a different version?",
-                    f"Changing {affected} would make this a different dish. I can’t safely apply that variation as written.",
-                )
-        return clarify(str(exc))
+            decision = record_plan(plan, evidence)
+            if plan.recommended_action == "request_clarification":
+                return clarify(plan.clarification_question, plan.user_explanation)
+            history, session, semantic_checks = stage(plan, evidence)
+    except ValueError as exc:
+        logging.getLogger(__name__).debug("Adaptation validation failed", exc_info=exc)
+        category = exc.kind if isinstance(exc, AdaptationIssue) else "technical"
+        base.setdefault("decision", {})["validation"] = category
+        if isinstance(exc, RecipeConsistencyError):
+            base["decision"]["consistency"] = {
+                "status": "failed",
+                "findings": [finding.public_metadata() for finding in exc.findings],
+            }
+        if category == "safety":
+            return reply(
+                "text",
+                "I can’t recommend that change safely. Keep the original precaution.",
+                {"severity": "warning"},
+            )
+        if isinstance(exc, AdaptationIssue) and exc.question:
+            prefix = {
+                "identity": "That change affects what defines this dish.",
+                "cooking_progress": "That would change work already underway or completed.",
+                "feasibility": "This change doesn’t fit the recipe or your current setup.",
+            }.get(category)
+            return clarify(exc.question, f"{prefix} {exc.question}" if prefix else "")
+        return clarify(
+            "I couldn’t put the revised steps together. Which part of the change should we try first?"
+        )
     candidate = history.draft_recipe
+    decision["consistency"] = {"status": "passed", "semantic_checks": semantic_checks}
     public = {
         "proposal_id": uuid4().hex,
         "adaptation": decision,
         "summary": plan.user_explanation,
-        "operations": [{"operation": c.action, "ingredient": c.ingredient} for c in plan.changes],
+        "operations": [{"operation": c.action, "ingredient": c.ingredient} for c in plan.changes]
+        + [
+            {
+                "operation": "compound_substitution",
+                "ingredient": ", ".join(item.ingredient for item in group.originals),
+                "replacements": [part.name for part in group.replacements],
+            }
+            for group in plan.compound_replacements
+        ],
         "preview": get_recipe_summary(candidate),
         "sources": [{k: v for k, v in e.items() if k != "text"} for e in evidence],
         "notes": ["Would you like me to apply these changes?"],
     }
+    estimates = [c.ingredient for c in plan.changes if c.quantity_estimated]
+    if estimates:
+        names = ", ".join(estimates)
+        public["notes"].append(f"Proposed amounts for {names} are estimates for this batch.")
     if session and any(r.step_id in session.active_steps for r in plan.instruction_changes):
         public["notes"].append("Approve only if you have not started the affected action.")
     proposal = {
@@ -450,6 +591,7 @@ def plan_adaptation(s: CookMateState, catalog: RecipeCatalog, message: str) -> d
         "session_id": s["session_id"],
         "request": request,
         "plan": plan.model_dump(mode="json"),
+        "snapshot_key": _recipe_key(candidate),
         "evidence": evidence,
         "results": [],
     }
@@ -462,8 +604,19 @@ def commit_adaptation(s: CookMateState) -> dict:
     if proposal["session_id"] != s["session_id"]:
         raise ValueError("That proposal belongs to another session.")
     plan = AdaptationDecision.model_validate(proposal["plan"])
-    history, session = _stage_revision(s, plan, proposal["request"], proposal["evidence"])
+    snapshot_key = proposal.get("snapshot_key")
+    history, session, _ = _stage_revision(
+        s,
+        plan,
+        proposal["request"],
+        proposal["evidence"],
+        preview=snapshot_key is None,
+    )
     recipe = history.draft_recipe
+    if snapshot_key and _recipe_key(recipe) != snapshot_key:
+        raise ValueError(
+            "This recipe differs from the preview. Review a fresh proposal before approving."
+        )
     changes = {
         "recipe_history": export_history(history),
         "pending_proposal": None,
@@ -486,7 +639,7 @@ def commit_adaptation(s: CookMateState) -> dict:
         **changes,
         "response": {
             "type": "cooking_tasks" if session else "recipe_preview",
-            "message": f"Updated {recipe.recipe.name} · version {history.current_version}.",
+            "message": f"Updated {recipe.recipe.name}.",
             "data": {} if session else get_recipe_summary(recipe),
         },
     }

@@ -9,30 +9,29 @@ from cookmate_schema import RecipeIngredient, RecipeInstruction
 from src.schemas.cooking import CookingSession, CookingTimer
 from src.tools.history import RecipeHistory
 from src.tools.ingredients import _ingredient
+from src.tools.scheduling import next_primary
+from src.tools.validation import AdaptationIssue
 from src.utils.clock import _now
 
 
 def start_session(
     history: RecipeHistory, *, session_id: str | None = None, messages: list[dict] | None = None
 ) -> CookingSession:
-    """Start at the first dependency-free instruction of the selected approved version."""
+    """Focus the recommended eligible action in the selected approved version."""
     if history.approved_version != history.current_version:
         raise ValueError("Approve the currently selected version before starting.")
     recipe = history.approved_recipe
-    first = next((step.step_id for step in recipe.instructions if not step.dependencies), None)
-    if first is None:
-        raise ValueError("The recipe has no executable starting step.")
-    return CookingSession(
+    session = CookingSession(
         **({"session_id": session_id} if session_id is not None else {}),
         recipe_id=history.recipe_id,
         recipe_version=history.approved_version,
         recipe_snapshot=recipe.model_dump_json(),
-        current_step=first,
-        active_steps=[first],
         # Step IDs used as mapping keys must survive a JSON checkpoint unchanged.
         modification_history=json.loads(json.dumps(history.modification_history)),
         conversation_history=deepcopy(messages or []),
     )
+
+    return start_step(session, next_primary(session))
 
 
 def _require_running(session: CookingSession) -> None:
@@ -92,8 +91,9 @@ def start_step(session: CookingSession, step_id: int) -> CookingSession:
         or step_id not in session.active_steps + session.available_next_steps
     ):
         raise ValueError(f"Step {step_id} is blocked, already completed or unknown.")
-    if step_id not in session.active_steps:
-        session.active_steps.append(step_id)
+    if step_id in session.active_steps:
+        session.active_steps.remove(step_id)
+    session.active_steps.append(step_id)  # Return from a prior instruction to the latest focus.
     session.current_step = step_id
     session.refresh_available()
     return session
@@ -117,7 +117,7 @@ def complete_step(session: CookingSession, step_id: int | None = None) -> Cookin
     session.active_timers = [t for t in session.active_timers if t.step_id != sid]
     session.refresh_available()
     if not session.active_steps and session.available_next_steps:
-        return start_step(session, session.available_next_steps[0])
+        return start_step(session, next_primary(session))
     if session.current_step == sid:
         session.current_step = session.active_steps[-1] if session.active_steps else None
     return session
@@ -257,24 +257,41 @@ def revise_session(session: CookingSession, history: RecipeHistory) -> CookingSe
     used = {item["ingredient_id"] for item in session.ingredients_consumed}
     for sid in locked:
         if old[sid] != new.get(sid):
-            raise ValueError(
-                "That would redo completed work or change an active process. A restart may be needed."
+            raise AdaptationIssue(
+                "cooking_progress",
+                "That would redo completed work or change an active process.",
+                "Which changes would you like to make to the remaining steps?",
             )
         used.update(old[sid].ingredient_ids or [])
     for item in before.ingredients:
         if item.ingredient_id in used and item not in after.ingredients:
-            raise ValueError(
-                f"{item.name} is already in use. That change could require restarting."
+            raise AdaptationIssue(
+                "cooking_progress",
+                f"{item.name} is already in use.",
+                "Which ingredients have you yet to add?",
             )
     if any(
         sid not in new or old[sid].dependencies != new[sid].dependencies
         for sid in session.active_steps
     ):
-        raise ValueError("That step is already active. It cannot be removed or reordered.")
+        raise AdaptationIssue(
+            "cooking_progress",
+            "That step is already active. It cannot be removed or reordered.",
+            "Which later step would you like to change?",
+        )
     if locked and before.equipment != after.equipment:
-        raise ValueError("Check which equipment is in use before changing the setup.")
+        raise AdaptationIssue(
+            "cooking_progress",
+            "Check which equipment is in use before changing the setup.",
+            "Which equipment is already in use?",
+        )
     data = export_cooking_session(session)
-    data.update(recipe_version=history.current_version, recipe_snapshot=after.model_dump_json())
+    data.update(
+        recipe_version=history.current_version,
+        recipe_snapshot=after.model_dump_json(),
+        tips_version=None,
+        instruction_tips=[],
+    )
     data["modification_history"].append(
         {"action": "adaptation", "version": history.current_version}
     )

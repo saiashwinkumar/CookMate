@@ -7,6 +7,8 @@ from text_to_num import alpha2digit
 
 from src.utils.text import _numeric_text
 
+SERVING_UNIT = r"(?:servings?|people|persons?|portions?|diners?)"
+
 _NUMBER = r"(?:\d+ \d+/\d+|\d+/\d+|\d+(?:\.\d+)?|\.\d+)"
 _AMOUNT = re.compile(
     rf"(?P<low>{_NUMBER})(?:(?P<sep> *[-–—] *| to )(?P<high>{_NUMBER}))?(?P<suffix>.*)",
@@ -17,7 +19,11 @@ _AMOUNT = re.compile(
 def _servings(value: str | int | None) -> int:
     if isinstance(value, (str, int)) and not isinstance(value, bool):
         text = re.sub(r"^serves?\s+", "", str(value).strip(), flags=re.I)
-        count = re.fullmatch(r"(\d+)(?:\s+[^\W\d_]+)?", _numeric_text(text))
+        count = re.fullmatch(
+            rf"(\d+)(?:\s+{SERVING_UNIT})?",
+            _numeric_text(text),
+            flags=re.I,
+        )
         if count and int(count[1]) > 0:
             return int(count[1])
     raise ValueError(f"Expected a single positive whole serving count, got {value!r}.")

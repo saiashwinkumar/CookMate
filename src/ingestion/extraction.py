@@ -6,7 +6,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from hashlib import sha256
 
 import httpx
-import ollama
+from src.llm.client import chat
 from bs4 import BeautifulSoup, Tag, XMLParsedAsHTMLWarning
 from pydantic import ValidationError
 
@@ -271,7 +271,7 @@ def extract_recipe(
         revision_id=revision_id,
         extraction_version=extraction_version,
     )
-    extraction_model = model or settings.LLM_MODEL
+    extraction_model = model or settings.INGESTION_LLM_MODEL
     schema = RecipeContent.model_json_schema()
     messages = [
         {
@@ -287,7 +287,9 @@ def extract_recipe(
     ]
 
     for attempt in range(max_attempts):
-        extraction_response = ollama.chat(
+        extraction_response = chat(
+            task="recipe_extraction",
+            ingestion=True,
             model=extraction_model,
             messages=messages,
             format=schema,

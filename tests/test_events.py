@@ -15,24 +15,34 @@ from src.schemas.events import (
     DONE,
     FINAL,
     INGREDIENTS,
+    RESPONSE_TYPES,
     REVIEW,
     SERVINGS,
     GraphResponse,
-    RESPONSE_TYPES,
 )
 from src.schemas.review import AgentDecision
 from src.schemas.state import initialise_cookmate_state
 from src.tools.history import RecipeHistory, export_history
 from src.tools.ingredients import _ingredient
 from src.tools.sessions import complete_step, export_cooking_session, start_session
-from src.workflows import build_session_graph, initialise_session, invoke_event, open_session_graph
+from src.workflows import (
+    build_session_graph,
+    initialise_session,
+    invoke_event,
+    open_session_graph,
+)
 from src.workflows.customization import customize
 from src.workflows.events import build_cooking_graph, cook, validate_event
 from src.workflows.review import agent_turn, request_clarification
 from src.workflows.state import cooking_state, load_review, review_update
 from tests.catalog import catalog_snapshot
 from tests.fixtures import _version_example, compound_review, review_state
-from tests.scenarios import clarification_turns, cooking_answer, recovery_assessment, side_question
+from tests.scenarios import (
+    clarification_turns,
+    cooking_answer,
+    recovery_assessment,
+    side_question,
+)
 
 
 def test_session_state():
@@ -143,7 +153,7 @@ def _cooking_state():
 
 def test_cooking_graph_dependencies_parallel_work_and_finish():
     with (
-        patch("ollama.chat", side_effect=AssertionError),
+        patch("ollama.Client.chat", side_effect=AssertionError),
         patch("ollama.embed", side_effect=AssertionError),
     ):
         state = _cooking_state()
@@ -295,7 +305,7 @@ def test_cooking_controls_and_pan_hazard():
     with TestCase().assertRaises(ValueError):
         cooking_command("approve", step_id=10)
     with (
-        patch("ollama.chat", side_effect=AssertionError),
+        patch("ollama.Client.chat", side_effect=AssertionError),
         patch("ollama.embed", side_effect=AssertionError),
     ):
         result = cook(state, "user_message", message="The seeds are burning in my pan.")
@@ -363,7 +373,9 @@ def test_checkpointed_proposal_reopens_and_survives_side_question():
             other = initialise_session(graph, "second")
             assert graph.get_state(other).values["recipe_history"] is None
             question, answer = side_question
-            with patch("ollama.chat", return_value={"message": {"content": json.dumps(answer)}}):
+            with patch(
+                "ollama.Client.chat", return_value={"message": {"content": json.dumps(answer)}}
+            ):
                 reply = _turn(graph, config, "user_message", message=question)
             assert reply["type"] == "text" and reply["message"] == answer["answer"]
             assert reply["data"]["pending_proposal"]["proposal_id"] == original_id
@@ -394,13 +406,15 @@ def test_checkpointed_clarification_can_resume_after_a_question():
         _turn(graph, config, "select_recipe", recipe_id=7281)
         item = graph.get_state(config).values["recipe_history"]
         message, clarification = clarification_turns[0]
-        with patch("ollama.chat", return_value={"message": {"content": json.dumps(clarification)}}):
+        with patch(
+            "ollama.Client.chat", return_value={"message": {"content": json.dumps(clarification)}}
+        ):
             response = _turn(graph, config, "user_message", message=message)
         assert response["type"] == "clarification"
         pending = graph.get_state(config).values["pending_request"]
         assert pending and response["data"]["pending_question"] == pending["question"]
         question, answer = side_question
-        with patch("ollama.chat", return_value={"message": {"content": json.dumps(answer)}}):
+        with patch("ollama.Client.chat", return_value={"message": {"content": json.dumps(answer)}}):
             reply = _turn(graph, config, "user_message", message=question)
         assert reply["type"] == "text" and reply["data"]["pending_question"] == pending["question"]
         assert graph.get_state(config).values["pending_request"] == pending
@@ -461,3 +475,66 @@ def test_checkpointed_cooking_response_contract_and_restart():
                 assert result["data"]["progress"] > old
             assert result["type"] == "completion" and result["data"]["progress"] == 100
             assert _turn(graph, config, "end_session")["available_actions"] == []
+
+
+def test_contextual_cooking_advice_does_not_retrieve_or_propose_recovery():
+    state = _cooking_state()
+    initial = state["cooking_session"]
+    cases = [
+        (
+            "How much oil should I add?",
+            "quantity_guidance",
+            "Use the amount in the ingredient list.",
+        ),
+        ("How do I know if it is cooked?", "doneness", "Look for a golden surface."),
+        ("Why are we adding baking soda?", "ingredient_information", "It helps the batter rise."),
+    ]
+    for question, intent, answer in cases:
+        with (
+            patch(
+                "src.agents.review.AgentTools._chat",
+                return_value=json.dumps({"intent": intent, "answer": answer}),
+            ) as model,
+            patch("src.workflows.events.search", side_effect=AssertionError),
+        ):
+            state = cook(state, "user_message", message=question)
+        model.assert_called_once()
+        instructions, context, _ = model.call_args.args
+        assert "experienced home cook" in instructions
+        assert context["cooking"]["current_step"] == initial["current_step"]
+        assert context["current_draft"]["instructions"][0]["step_id"] == initial["current_step"]
+        assert context["version"] == initial["recipe_version"]
+        assert state["response"]["type"] == "text" and state["response"]["message"] == answer
+        assert (
+            state["pending_proposal"] is None and state["cooking_session"]["completed_steps"] == []
+        )
+        assert state["cooking_session"]["modification_history"] == initial["modification_history"]
+    assert context["recent_messages"][-1]["content"] == cases[-2][2]
+    assert cook(state, "complete_step", step_id=initial["current_step"])["cooking_session"][
+        "completed_steps"
+    ]
+
+
+def test_requested_retrieval_keeps_citations_in_metadata():
+    from examples.review import _display, _sources
+
+    verdict = {"intent": "technique", "needs_retrieval": True}
+    cited = {"answer": "Look for small bubbles [1].", "source_numbers": [1]}
+    with (
+        catalog_snapshot() as catalog,
+        replay_queries(),
+        patch(
+            "src.agents.review.AgentTools._chat",
+            side_effect=[json.dumps(verdict), json.dumps(cited)],
+        ),
+    ):
+        state = cook(
+            _cooking_state(),
+            "user_message",
+            client=catalog.client,
+            message="What does simmering mean?",
+        )
+    assert "[1]" not in _display(state)
+    assert _sources(state)[0]["title"] == "Simmering / Overview"
+    assert _sources(state)[0]["license"]
+    assert state["response"]["data"]["sources"][0]["score"] is not None
