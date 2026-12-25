@@ -1,0 +1,87 @@
+{
+  "metadata": {
+    "captured_utc": "2026-12-24T12:32:49.619272+00:00",
+    "models": {
+      "qwen3.5:4b": "7f3251fa6878a78a606bcb3c074283306e5ad2ea411a7774a9dd98a4bc7f2d13",
+      "qwen3-embedding:0.6b": "ac6da0dfba84a81fdbfbaf330198c33cd77c4cdfc53e8bc50eb581914a15621d"
+    },
+    "embedding_model": "qwen3-embedding:0.6b",
+    "planner_model": "qwen3.5:4b",
+    "planner_options": {
+      "temperature": 0,
+      "num_ctx": 8192
+    },
+    "think": false,
+    "cases_sha256": "7c03629e421479bce700ae91bcab11d4b2c3fd15321d0999f54a4180c3657d50",
+    "fixture_sha256": "67fcd327499720cc2ac7acefaa431affe1d101bd6c29aae805eea6cdacb1b301",
+    "prompts_sha256": "9f891ed25ebfe69db41c2c47cdddb2e83609721595d0e6fb5cb98e21348556e7",
+    "skills_sha256": "b617a990a7bddfb96c6bec5e13708e668ef2e5df0ed1cdddd81ed0e20a171b79",
+    "vectors_sha256": "db977bab40377c469f08432266f7a6415f31f598d042aabb74788666dbd2780f"
+  },
+  "replies": {
+    "Make it for 4.": {
+      "content": "{\n  \"decision\": {\n    \"intent\": \"modify_recipe\",\n    \"operations\": [\n      {\n        \"operation\": \"scale_servings\",\n        \"target_servings\": 4\n      }\n    ],\n    \"constraints\": [],\n    \"requires_clarification\": false,\n    \"clarification_question\": null\n  },\n  \"answer\": null\n}",
+      "inference_seconds": 11.1432
+    },
+    "There are four of us tonight.": {
+      "content": "{\n  \"decision\": {\n    \"intent\": \"modify_recipe\",\n    \"operations\": [\n      {\n        \"operation\": \"scale_servings\",\n        \"target_servings\": 4\n      }\n    ],\n    \"constraints\": [],\n    \"requires_clarification\": false,\n    \"clarification_question\": null\n  },\n  \"answer\": null\n}",
+      "inference_seconds": 6.5325
+    },
+    "Can I use tofu instead of paneer?": {
+      "content": "{\n\"decision\": {\n\"intent\": \"ask_question\",\n\"operations\": [],\n\"constraints\": [],\n\"requires_clarification\": false,\n\"clarification_question\": null\n},\n\"answer\": \"Yes, you can substitute tofu for paneer. To maintain a similar texture and flavor profile, use firm or extra-firm tofu pressed to remove excess moisture before browning it in the pan.\"\n}",
+      "inference_seconds": 3.9443
+    },
+    "Can you replace paneer with tofu?": {
+      "content": "{\"decision\":{\"intent\":\"modify_recipe\",\"operations\":[{\"operation\":\"substitute_ingredient\",\"original\":\"paneer\",\"replacement\":\"tofu\"}],\"constraints\":[],\"requires_clarification\":false,\"clarification_question\":null},\"answer\":null}",
+      "inference_seconds": 1.6118
+    },
+    "Leave out the onions.": {
+      "content": "{\n  \"decision\": {\n    \"intent\": \"modify_recipe\",\n    \"operations\": [\n      {\n        \"operation\": \"remove_ingredient\",\n        \"ingredient\": \"onions\"\n      }\n    ],\n    \"constraints\": [],\n    \"requires_clarification\": false,\n    \"clarification_question\": null\n  },\n  \"answer\": null\n}",
+      "inference_seconds": 2.6776
+    },
+    "I don't have onions.": {
+      "content": "{\n  \"decision\": {\n    \"intent\": \"clarify\",\n    \"operations\": [\n      {\n        \"operation\": \"remove_ingredient\",\n        \"ingredient\": \"onions\"\n      }\n    ],\n    \"constraints\": [\n      \"onions unavailable\"\n    ],\n    \"requires_clarification\": true,\n    \"clarification_question\": \"Would you like to omit the onions or substitute them with another ingredient?\"\n  },\n  \"answer\": null\n}",
+      "inference_seconds": 3.3902
+    },
+    "Make it lighter.": {
+      "content": "{\n  \"decision\": {\n    \"intent\": \"clarify\",\n    \"operations\": [\n      {\n        \"operation\": \"scale_servings\",\n        \"target_servings\": 2\n      }\n    ],\n    \"constraints\": [\n      \"lighter dish\"\n    ],\n    \"requires_clarification\": true,\n    \"clarification_question\": \"Would you like to use less paneer or greens in this dish, and if so, how much less?\"\n  },\n  \"answer\": null\n}",
+      "inference_seconds": 3.6297
+    },
+    "Use less paneer.": {
+      "content": "{\n  \"decision\": {\n    \"intent\": \"modify_recipe\",\n    \"operations\": [\n      {\n        \"operation\": \"adjust_quantity\",\n        \"ingredient\": \"paneer\",\n        \"factor\": \"0.5\"\n      }\n    ],\n    \"constraints\": [],\n    \"requires_clarification\": false,\n    \"clarification_question\": null\n  },\n  \"answer\": null\n}",
+      "inference_seconds": 2.9402
+    },
+    "Make it for four and use less paneer.": {
+      "content": "{\n  \"decision\": {\n    \"intent\": \"modify_recipe\",\n    \"operations\": [\n      {\n        \"operation\": \"scale_servings\",\n        \"target_servings\": 4\n      },\n      {\n        \"operation\": \"adjust_quantity\",\n        \"ingredient\": \"paneer\",\n        \"factor\": 0.5\n      }\n    ],\n    \"constraints\": [\n      \"four servings\",\n      \"less paneer\"\n    ],\n    \"requires_clarification\": false,\n    \"clarification_question\": null\n  },\n  \"answer\": null\n}",
+      "inference_seconds": 4.2098
+    },
+    "Make it for four and halve the paneer.": {
+      "content": "{\n  \"decision\": {\n    \"intent\": \"modify_recipe\",\n    \"operations\": [\n      {\"operation\": \"scale_servings\", \"target_servings\": 4},\n      {\"operation\": \"adjust_quantity\", \"ingredient\": \"paneer\", \"factor\": 0.5}\n    ],\n    \"constraints\": [],\n    \"requires_clarification\": false,\n    \"clarification_question\": null\n  },\n  \"answer\": null\n}",
+      "inference_seconds": 6.7598
+    },
+    "Use 75 g of paneer in total and serve 4.": {
+      "content": "{\n  \"decision\": {\n    \"intent\": \"modify_recipe\",\n    \"operations\": [\n      {\n        \"operation\": \"update_ingredient_quantity\",\n        \"ingredient\": \"paneer\",\n        \"quantity\": \"75 g\"\n      },\n      {\n        \"operation\": \"scale_servings\",\n        \"target_servings\": 4\n      }\n    ],\n    \"constraints\": [\n      \"paneer quantity: 75 g total\",\n      \"servings: 4\"\n    ],\n    \"requires_clarification\": false,\n    \"clarification_question\": null\n  },\n  \"answer\": null\n}",
+      "inference_seconds": 5.019
+    },
+    "Reduce the paneer by a quarter.": {
+      "content": "{\n  \"decision\": {\n    \"intent\": \"modify_recipe\",\n    \"operations\": [\n      {\n        \"operation\": \"adjust_quantity\",\n        \"ingredient\": \"paneer\",\n        \"factor\": \"0.75\"\n      }\n    ],\n    \"constraints\": [],\n    \"requires_clarification\": false,\n    \"clarification_question\": null\n  },\n  \"answer\": null\n}",
+      "inference_seconds": 3.4896
+    },
+    "Reduce the paneer to a quarter.": {
+      "content": "{\n  \"decision\": {\n    \"intent\": \"modify_recipe\",\n    \"operations\": [\n      {\n        \"operation\": \"adjust_quantity\",\n        \"ingredient\": \"paneer\",\n        \"factor\": \"0.25\"\n      }\n    ],\n    \"constraints\": [],\n    \"requires_clarification\": false,\n    \"clarification_question\": null\n  },\n  \"answer\": null\n}",
+      "inference_seconds": 3.0157
+    },
+    "I'm not in the mood for this dish.": {
+      "content": "{\"decision\":{\"intent\":\"recommend_another\",\"operations\":[],\"constraints\":[],\"requires_clarification\":false,\"clarification_question\":null},\"answer\":null}",
+      "inference_seconds": 4.9177
+    },
+    "Looks good, let's start cooking.": {
+      "content": "{\n  \"decision\": {\n    \"intent\": \"approve_recipe\",\n    \"operations\": [],\n    \"constraints\": [],\n    \"requires_clarification\": false,\n    \"clarification_question\": null\n  },\n  \"answer\": null\n}",
+      "inference_seconds": 2.5817
+    },
+    "I'm going to cook another day.": {
+      "content": "{\n  \"decision\": {\n    \"intent\": \"end_session\",\n    \"operations\": [],\n    \"constraints\": [],\n    \"requires_clarification\": false,\n    \"clarification_question\": null\n  },\n  \"answer\": null\n}",
+      "inference_seconds": 1.9878
+    }
+  }
+}

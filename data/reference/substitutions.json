@@ -1,0 +1,435 @@
+[
+  {
+    "recipe_ids": [
+      7281
+    ],
+    "originals": [
+      "fresh ground coconut"
+    ],
+    "replacements": [
+      "frozen grated coconut",
+      "frozen coconut"
+    ],
+    "note": "Use unsweetened grated coconut. Thaw, drain and measure the same volume before grinding."
+  },
+  {
+    "recipe_ids": [
+      7281
+    ],
+    "originals": [
+      "paneer or yoghurt"
+    ],
+    "replacements": [
+      "paneer"
+    ],
+    "note": "Use the original volume of paneer. Crumble it into the mash for a chunkier texture."
+  },
+  {
+    "recipe_ids": [
+      7281
+    ],
+    "originals": [
+      "paneer or yoghurt"
+    ],
+    "replacements": [
+      "yoghurt",
+      "yogurt"
+    ],
+    "note": "Use plain unsweetened yoghurt. Stir it into the cooled mash for a tangier and creamier finish."
+  },
+  {
+    "recipe_ids": [
+      462385
+    ],
+    "originals": [
+      "dutch aubergines"
+    ],
+    "replacements": [
+      "globe eggplants"
+    ],
+    "note": "Choose similarly sized eggplants. Steam until tender before mashing."
+  },
+  {
+    "recipe_ids": [
+      462385
+    ],
+    "originals": [
+      "spanish onion"
+    ],
+    "replacements": [
+      "red onion",
+      "white onion",
+      "yellow onion"
+    ],
+    "note": "Use an onion of similar size. The sweetness and sharpness may vary slightly."
+  },
+  {
+    "recipe_ids": [
+      462385
+    ],
+    "originals": [
+      "oil"
+    ],
+    "replacements": [
+      "canola oil",
+      "sunflower oil",
+      "rice bran oil"
+    ],
+    "note": "Use the same amount for sautéing. A neutral oil will produce a milder flavour than mustard oil."
+  },
+  {
+    "recipe_ids": [
+      96874
+    ],
+    "originals": [
+      "onions"
+    ],
+    "replacements": [
+      "red onion",
+      "white onion",
+      "yellow onion"
+    ],
+    "note": "Use the same approximate chopped quantity. The filling may taste slightly sweeter or sharper."
+  },
+  {
+    "recipe_ids": [
+      96874
+    ],
+    "originals": [
+      "coriander leaves"
+    ],
+    "replacements": [
+      "parsley",
+      "flat-leaf parsley"
+    ],
+    "note": "Use the same chopped volume. The filling will have a less citrusy herbal flavour."
+  },
+  {
+    "recipe_ids": [
+      96874
+    ],
+    "originals": [
+      "water or beer"
+    ],
+    "replacements": [
+      "water"
+    ],
+    "note": "Add water gradually until the batter is smooth and thick enough to coat the filling."
+  },
+  {
+    "recipe_ids": [
+      96874
+    ],
+    "originals": [
+      "water or beer"
+    ],
+    "replacements": [
+      "beer"
+    ],
+    "note": "Use only if beer is acceptable to the user. Add gradually until the batter coats the filling."
+  },
+  {
+    "recipe_ids": [
+      96874
+    ],
+    "originals": [
+      "oil"
+    ],
+    "replacements": [
+      "canola oil",
+      "refined sunflower oil",
+      "refined rice bran oil"
+    ],
+    "note": "Use oil suitable for deep frying. Maintain the frying depth specified in the recipe."
+  },
+  {
+    "recipe_ids": [
+      "demo"
+    ],
+    "originals": [
+      "paneer"
+    ],
+    "replacements": [
+      "tofu",
+      "extra-firm tofu",
+      "extra firm tofu"
+    ],
+    "note": "Use the same weight of drained extra-firm tofu. Pat dry before browning. Expect a milder flavour. Contains soy."
+  },
+  {
+    "recipe_ids": [
+      "demo"
+    ],
+    "originals": [
+      "greens"
+    ],
+    "replacements": [
+      "spinach leaves",
+      "baby spinach leaves"
+    ],
+    "note": "Use a similar-sized bunch. Spinach cooks quickly, so stop cooking once the leaves wilt."
+  },
+  {
+    "recipe_ids": [
+      "demo"
+    ],
+    "originals": [
+      "onions"
+    ],
+    "replacements": [
+      "red onion",
+      "white onion",
+      "yellow onion"
+    ],
+    "note": "Use an onion of similar size. Slice thinly for garnishing."
+  },
+  {
+    "recipe_ids": [
+      "34c6f8ed1edf5c25a106b00736d7a768"
+    ],
+    "originals": [
+      "oil"
+    ],
+    "replacements": [
+      "canola oil",
+      "sunflower oil",
+      "rice bran oil"
+    ],
+    "note": "Use the same quantity of neutral cooking oil for frying the chillies."
+  },
+  {
+    "recipe_ids": [
+      "34c6f8ed1edf5c25a106b00736d7a768"
+    ],
+    "originals": [
+      "coriander"
+    ],
+    "replacements": [
+      "parsley",
+      "chives"
+    ],
+    "note": "Use the same amount as a fresh garnish. Chives will introduce a mild onion flavour."
+  },
+  {
+    "recipe_ids": [
+      7980,
+      7287,
+      192634,
+      32973,
+      12519,
+      7656,
+      42657,
+      66447,
+      4989,
+      108007
+    ],
+    "originals": [
+      "onion",
+      "onions"
+    ],
+    "replacements": [
+      "red onion",
+      "white onion",
+      "yellow onion"
+    ],
+    "note": "Match the original onion size or chopped weight. The sweetness and sharpness may change."
+  },
+  {
+    "recipe_ids": [
+      7980,
+      32973,
+      4989,
+      108007
+    ],
+    "originals": [
+      "oil",
+      "cooking oil"
+    ],
+    "replacements": [
+      "canola oil",
+      "sunflower oil",
+      "rice bran oil"
+    ],
+    "note": "Use the same volume of neutral cooking oil."
+  },
+  {
+    "recipe_ids": [
+      7287
+    ],
+    "originals": [
+      "ghee"
+    ],
+    "replacements": [
+      "canola oil",
+      "sunflower oil",
+      "rice bran oil"
+    ],
+    "note": "Use the same volume. The original fat's distinctive flavour will be milder."
+  },
+  {
+    "recipe_ids": [
+      12519
+    ],
+    "originals": [
+      "coconut oil"
+    ],
+    "replacements": [
+      "canola oil",
+      "sunflower oil",
+      "rice bran oil"
+    ],
+    "note": "Use the same volume. The original fat's distinctive flavour will be milder."
+  },
+  {
+    "recipe_ids": [
+      99980
+    ],
+    "originals": [
+      "olive oil"
+    ],
+    "replacements": [
+      "canola oil",
+      "sunflower oil",
+      "rice bran oil"
+    ],
+    "note": "Use the same volume. The original fat's distinctive flavour will be milder."
+  },
+  {
+    "recipe_ids": [
+      42652
+    ],
+    "originals": [
+      "mustard seed oil"
+    ],
+    "replacements": [
+      "canola oil",
+      "sunflower oil",
+      "rice bran oil"
+    ],
+    "note": "Use the same volume. The original fat's distinctive flavour will be milder."
+  },
+  {
+    "recipe_ids": [
+      42657
+    ],
+    "originals": [
+      "mustard seed oil"
+    ],
+    "replacements": [
+      "canola oil",
+      "sunflower oil",
+      "rice bran oil"
+    ],
+    "note": "Use the same volume. The original fat's distinctive flavour will be milder."
+  },
+  {
+    "recipe_ids": [
+      192634
+    ],
+    "originals": [
+      "vegetable oil",
+      "oil"
+    ],
+    "replacements": [
+      "canola oil",
+      "refined sunflower oil",
+      "refined rice bran oil"
+    ],
+    "note": "Use an oil suitable for frying the pakoras."
+  },
+  {
+    "recipe_ids": [
+      4989,
+      108007,
+      7656,
+      66447
+    ],
+    "originals": [
+      "cilantro",
+      "coriander leaves",
+      "fresh coriander leaves"
+    ],
+    "replacements": [
+      "flat-leaf parsley"
+    ],
+    "note": "Use the same chopped volume for garnishing. The herbal flavour will change."
+  },
+  {
+    "recipe_ids": [
+      253721,
+      42652
+    ],
+    "originals": [
+      "lemon juice"
+    ],
+    "replacements": [
+      "lime juice"
+    ],
+    "note": "Use the same volume. Expect a different citrus aroma."
+  },
+  {
+    "recipe_ids": [
+      7277
+    ],
+    "originals": [
+      "ghee"
+    ],
+    "replacements": [
+      "melted unsalted butter"
+    ],
+    "note": "For brushing cooked chapatis only. Apply a similarly thin layer."
+  },
+  {
+    "recipe_ids": [
+      7290
+    ],
+    "originals": [
+      "white raisins"
+    ],
+    "replacements": [
+      "dark raisins"
+    ],
+    "note": "Use the same volume. The raisins will appear darker."
+  },
+  {
+    "recipe_ids": [
+      89047
+    ],
+    "originals": [
+      "full-fat plain yoghurt",
+      "full-fat plain yogurt"
+    ],
+    "replacements": [
+      "low-fat plain yogurt"
+    ],
+    "note": "Use the same volume of unsweetened yoghurt. The drink will be slightly thinner."
+  },
+  {
+    "recipe_ids": [
+      4991
+    ],
+    "originals": [
+      "chile powder",
+      "chilli powder",
+      "chili powder"
+    ],
+    "replacements": [
+      "kashmiri chilli powder"
+    ],
+    "note": "Use a mild variety at the same measurement. Expect a redder colour."
+  },
+  {
+    "recipe_ids": [
+      131023
+    ],
+    "originals": [
+      "oil/ghee",
+      "oil or ghee"
+    ],
+    "replacements": [
+      "oil",
+      "ghee"
+    ],
+    "note": "Choose either of the two cooking fats specified for seasoning."
+  }
+]

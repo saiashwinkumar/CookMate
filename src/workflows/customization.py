@@ -1,0 +1,497 @@
+"""Graph for recipe questions, constraints, proposals and explicit review actions."""
+
+import logging
+import re
+from fractions import Fraction
+from functools import cache
+from uuid import uuid4
+
+import numpy as np
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
+from langgraph.runtime import Runtime
+
+from cookmate_schema import StructuredRecipe
+from src.agents.planner import adaptation_requested
+from src.agents.review import (
+    _APPROVAL_QUESTION,
+    AgentTools,
+    _read_only_message,
+    _route_review,
+)
+from src.config import settings
+from src.retrieval.catalog import RecipeCatalog
+from src.schemas.events import (
+    DISCOVERY,
+    ENDED,
+    FINAL,
+    INGREDIENTS,
+    REVIEW,
+    SERVINGS,
+    TIME,
+)
+from src.schemas.review import AgentDecision, AgentState, _ReviewReply
+from src.schemas.search import RecipeSearchCriteria
+from src.schemas.state import CookMateState, CustomState
+from src.tools.amounts import _parse_amount
+from src.tools.history import export_history, restore_history
+from src.tools.ingredients import _ingredient, _lookup, _mentions, _name_index
+from src.tools.summary import get_recipe_summary
+from src.tools.validation import check_restrictions, unsafe_change
+from src.utils.text import _words
+from src.workflows.discovery import cards, select_recipe_node
+from src.workflows.events import require, validate_event
+from src.workflows.review import execute_plan, request_clarification
+from src.workflows.state import (
+    commit_adaptation,
+    fits_draft,
+    load_review,
+    plan_adaptation,
+    render_response,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def show(kind: str, message: str, data: dict | None = None, **changes) -> dict:
+    return {
+        "branch": "finish",
+        "response": {"type": kind, "message": message, "data": data or {}},
+        **changes,
+    }
+
+
+def draft(s: CookMateState) -> StructuredRecipe:
+    return restore_history(s["recipe_history"]).draft_recipe
+
+
+def missing_ids(recipe: StructuredRecipe, names: list[str]) -> list[int]:
+    index = _name_index(recipe)
+    return sorted(
+        {
+            recipe.ingredients[pos].ingredient_id
+            for name in names
+            for pos in _lookup(index, _words(name))
+        }
+    )
+
+
+def edit_decision(operations: list[dict]) -> dict:
+    return AgentDecision(
+        intent="modify_recipe", operations=operations, requires_clarification=False
+    ).model_dump(mode="json")
+
+
+def interpret(s: CustomState) -> dict:
+    event = s["event"]
+    payload = s["payload"]
+    if event in {"submit_ingredients", "submit_time"}:
+        return {"branch": "constraints"}
+    if event != "user_message":
+        return {"branch": "control"}
+    text = payload["message"]
+    pending = s["pending_request"] or {}
+    if s["phase"] == REVIEW and (
+        adaptation_requested(text)
+        or unsafe_change(text)
+        or (pending.get("kind") == "adaptation" and not _read_only_message(text))
+    ):
+        return {"branch": "assess", "adaptation_request": text}
+    review = load_review(s)
+    review["user_input"] = text
+    reply = _route_review(review, text, AgentTools())
+    # Record the validated decision for inspection even when no edit is proposed.
+    return {
+        "decision": reply.decision.model_dump(mode="json"),
+        **_route_reply(s, review, reply),
+    }
+
+
+def _route_reply(s: CustomState, review: AgentState, reply: _ReviewReply) -> dict:
+    decision = reply.decision
+    if decision.intent == "ask_question":
+        return show("text", reply.answer or "Could you rephrase that?")
+    if s["pending_proposal"]:
+        return show("text", "Accept or reject the current proposal first.")
+    if s["phase"] != REVIEW:
+        return show("text", "Please complete the form or go back to review.")
+    if decision.intent == "clarify":
+        if re.search(
+            r"\b(?:omit|substitute|replace|leave out)\b",
+            decision.clarification_question or "",
+            re.I,
+        ):
+            return {"branch": "assess", "adaptation_request": s["payload"]["message"]}
+        if decision.clarification_question == _APPROVAL_QUESTION:
+            return show("text", "Choose Accept recipe to select servings.")
+        update = request_clarification(review, decision)
+        return show("clarification", update["response"], pending_request=update["pending_request"])
+    if decision.intent == "modify_recipe":
+        if any(_needs_assessment(review["draft_recipe"], op) for op in decision.operations):
+            return {"branch": "assess", "adaptation_request": s["payload"]["message"]}
+        return {"branch": "preview"}
+    if decision.intent == "recommend_another":
+        return {"branch": "alternatives"}
+    action = {"approve_recipe": "accept_recipe", "end_session": "end_session"}[decision.intent]
+    validate_event(s, {"event": action})
+    return {"branch": "control", "action": action}
+
+
+def _needs_assessment(recipe: StructuredRecipe, op) -> bool:
+    if op.operation in {"scale_servings", "set_time_limit"}:
+        return False
+    if op.operation == "adjust_quantity":
+        ratio = Fraction(op.factor)
+    elif op.operation == "update_ingredient_quantity":
+        old = _parse_amount(_ingredient(recipe, op.ingredient).quantity)
+        new = _parse_amount(op.quantity)
+        if not old or not new:
+            return True
+        ratio = new[0][-1] / old[0][-1]
+    else:
+        return True
+    return not Fraction(1, 2) <= ratio <= 2
+
+
+def constraints(s: CustomState, runtime: Runtime[RecipeCatalog]) -> dict:
+    catalog = runtime.context
+    payload = s["payload"]
+    recipe = draft(s)
+    if s["event"] == "submit_time":
+        minutes = payload["minutes"]
+        changes = {"phase": REVIEW, "available_time_minutes": minutes}
+        if fits_draft(s, catalog, minutes):
+            return show("text", "The recipe fits your time budget.", **changes)
+        return {
+            "branch": "assess",
+            "adaptation_request": f"Can we finish within {minutes} minutes?",
+            **changes,
+        }
+    items = [
+        ingredient
+        for ingredient in recipe.ingredients
+        if ingredient.ingredient_id in payload["ingredient_ids"]
+    ]
+    changes = {
+        "phase": REVIEW,
+        "missing_names": list(
+            dict.fromkeys([*s.get("missing_names", []), *(item.name for item in items)])
+        ),
+        "missing_ingredient_ids": payload["ingredient_ids"],
+    }
+    return {
+        "branch": "assess",
+        "adaptation_request": "I don't have " + ", ".join(changes["missing_names"]),
+        **changes,
+    }
+
+
+def assess(s: CustomState, runtime: Runtime[RecipeCatalog]) -> dict:
+    """Use a no-inference path for explicit source omissions with no other constraints."""
+    request = s["adaptation_request"]
+    recipe = draft(s)
+    items = [i for i in recipe.ingredients if i.name in s.get("missing_names", [])]
+    named = _mentions(_name_index(recipe), recipe.recipe.name)
+    if (
+        s["event"] == "submit_ingredients"
+        and items
+        and all(i.optionality is True for i in items)
+        and not any(recipe.ingredients[pos] in items for pos in named)
+        and not s["preferences"]
+        and s["available_time_minutes"] is None
+    ):
+        operations = [{"operation": "remove_ingredient", "ingredient": i.name} for i in items]
+        return {"branch": "preview", "decision": edit_decision(operations)}
+    result = plan_adaptation(s, runtime.context, request)
+    outcome = (result.get("decision") or {}).get("recommended_action")
+    if outcome == "suggest_alternative_recipe" or (
+        s["event"] == "submit_time" and outcome == "decline_modification"
+    ):
+        return {**result, "branch": "alternatives"}
+    return {**result, "branch": "finish"}
+
+
+def alternatives(s: CustomState, runtime: Runtime[RecipeCatalog]) -> dict:
+    catalog = runtime.context
+    current_id = s["recipe_history"]["recipe_id"]
+    criteria = s.get("search_criteria")
+    original_criteria = RecipeSearchCriteria.model_validate(criteria) if criteria else None
+
+    def compatible(rid, recipe):
+        try:
+            check_restrictions(
+                recipe,
+                {
+                    **s["preferences"],
+                    "verified_diets": catalog.verified.get(rid, {}).get("diets", []),
+                },
+            )
+        except ValueError:
+            return False
+        return True
+
+    ids = [
+        recipe_id
+        for recipe_id, recipe in catalog.recipes.items()
+        if recipe_id != current_id
+        and compatible(recipe_id, recipe)
+        and catalog.fits_time(recipe_id, s["available_time_minutes"])
+        and not missing_ids(recipe, s.get("missing_names", []))
+        and (original_criteria is None or catalog.eligible(recipe_id, original_criteria))
+    ]
+    if current_id in catalog.vectors and all(rid in catalog.vectors for rid in ids):
+
+        def similarity(recipe_id):
+            a = catalog.vectors[current_id]
+            b = catalog.vectors[recipe_id]
+            return float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b)))
+
+        ids.sort(key=similarity, reverse=True)
+    rows = cards(ids[: settings.RECOMMENDATION_COUNT], catalog)
+    message = "Choose another recipe." if rows else "No matching alternative found."
+    if (s.get("decision") or {}).get("recommended_action"):
+        message = s["decision"]["user_explanation"] + " " + message
+    return show("recipe_cards", message, {"recipes": rows}, recommendations=rows)
+
+
+def preview(s: CustomState, runtime: Runtime[RecipeCatalog]) -> dict:
+    review = load_review(s)
+    decision = AgentDecision.model_validate(s["decision"])
+    notes = []
+    for op in decision.operations:
+        if op.operation == "scale_servings":
+            return show("text", "Choose servings after accepting the recipe. No edits applied.")
+        if op.operation == "set_time_limit":
+            return show(
+                "numeric_input", "How many minutes do you have?", {"field": "minutes"}, phase=TIME
+            )
+    try:
+        trial = execute_plan(review, decision)
+    except ValueError as exc:
+        return show("error", str(exc))
+    if s["event"] == "submit_ingredients" and any(
+        note.startswith("Review omission of ") and note not in draft(s).recipe.remarks
+        for note in trial["draft_recipe"].recipe.remarks
+    ):
+        # A source flag alone cannot resolve a step that still uses the missing ingredient.
+        return plan_adaptation(s, runtime.context, s["adaptation_request"])
+    if trial["recipe_version"] == review["recipe_version"]:
+        return show("text", "The draft already matches.", pending_request=None)
+    public = {
+        "proposal_id": uuid4().hex,
+        "operations": trial["modification_plan"],
+        "preview": get_recipe_summary(trial["draft_recipe"]),
+        "notes": notes,
+    }
+    proposal = {
+        **public,
+        "recipe_id": review["recipe_id"],
+        "base_recipe_version": review["recipe_version"],
+        "history": export_history(trial["recipe_history"]),
+        "results": trial["tool_results"],
+    }
+    return show(
+        "modification_proposal",
+        trial["response"],
+        public,
+        pending_request=None,
+        pending_proposal=proposal,
+    )
+
+
+def control(s: CustomState, runtime: Runtime[RecipeCatalog]) -> dict:
+    catalog = runtime.context
+    event = s["action"]
+    payload = s["payload"]
+    if event == "missing_ingredients":
+        items = draft(s).ingredients
+        choices = {
+            "options": [item.name for item in items],
+            "ingredient_ids": [item.ingredient_id for item in items],
+        }
+        return show(
+            "multi_select", "Which ingredients are unavailable?", choices, phase=INGREDIENTS
+        )
+    if event == "insufficient_time":
+        return show(
+            "numeric_input", "How many minutes do you have?", {"field": "minutes"}, phase=TIME
+        )
+    if event == "clear_constraints":
+        preferences = {
+            k: v
+            for k, v in s["preferences"].items()
+            if k not in {"unavailable_ingredients", "unavailable_equipment"}
+        }
+        return show(
+            "text",
+            "Constraints cleared.",
+            preferences=preferences,
+            missing_names=[],
+            missing_ingredient_ids=[],
+            available_time_minutes=None,
+        )
+    if event == "back_to_review" or (event == "cancel" and s["phase"] in {INGREDIENTS, TIME}):
+        return show("recipe_preview", "Recipe details", get_recipe_summary(draft(s)), phase=REVIEW)
+    if event == "set_servings":
+        history = restore_history(s["recipe_history"])
+        operations = [{"operation": "scale_servings", "target_servings": payload["servings"]}]
+        results = []
+        history.apply_plan(
+            {"modifications": operations, "requires_clarification": False}, tool_results=results
+        )
+        recipe = history.draft_recipe
+        return show(
+            "ingredient_checklist",
+            "Review the final ingredients and equipment.",
+            {
+                **get_recipe_summary(recipe),
+                "ingredients": [i.model_dump(mode="json") for i in recipe.ingredients],
+                "equipment": [i.model_dump(mode="json") for i in recipe.equipment],
+            },
+            phase=FINAL,
+            target_servings=payload["servings"],
+            recipe_history=export_history(history),
+            checklist_for=None,
+            tool_results=results,
+        )
+    if event == "confirm_checklist":
+        recipe = draft(s)
+        return show(
+            "preparation_overview",
+            "Checklist confirmed. Ready to start cooking.",
+            {
+                **get_recipe_summary(recipe),
+                "instructions": [step.model_dump(mode="json") for step in recipe.instructions],
+                "cooking_conditions": [
+                    c.model_dump(mode="json") for c in recipe.cooking_conditions
+                ],
+            },
+            checklist_for=payload,
+        )
+    if event == "back_to_home":
+        return show(
+            "text",
+            "Back to discovery.",
+            phase=DISCOVERY,
+            recipe_history=None,
+            missing_names=[],
+            missing_ingredient_ids=[],
+            available_time_minutes=None,
+        )
+    if event == "end_session":
+        return show(
+            "text", "Session closed.", phase=ENDED, pending_request=None, pending_proposal=None
+        )
+    if event in {"reject_proposal", "cancel"}:
+        return show("text", "Draft unchanged.", pending_request=None, pending_proposal=None)
+    if event == "select_recipe":
+        require(
+            payload["recipe_id"] in {item["recipe_id"] for item in s["recommendations"]},
+            "Select a displayed alternative.",
+        )
+        return {**select_recipe_node(s, runtime), "branch": "finish", "recommendations": []}
+    if event == "accept_recipe":
+        check_restrictions(draft(s), s["preferences"])
+        require(not s["missing_ingredient_ids"], "Resolve missing ingredients first.")
+        require(
+            fits_draft(s, catalog, s["available_time_minutes"]),
+            "Time limit unresolved.",
+        )
+        return show(
+            "numeric_input",
+            "How many servings?",
+            {"field": "servings", "min": 1},
+            phase=SERVINGS,
+            checklist_for=None,
+        )
+    if event == "accept_proposal":
+        proposal = s["pending_proposal"]
+        if proposal.get("kind") == "adaptation":
+            return {"branch": "finish", "recommendations": [], **commit_adaptation(s)}
+        history = restore_history(proposal["history"])
+        results = proposal["results"]
+    elif event in {"undo", "redo"}:
+        history = restore_history(s["recipe_history"])
+        if event == "undo":
+            history.undo()
+        else:
+            history.redo()
+        results = []
+    else:
+        raise ValueError(f"Unsupported review event: {event}")
+    return show(
+        "recipe_preview",
+        f"Draft V{history.current_version}",
+        get_recipe_summary(history.draft_recipe),
+        recipe_history=export_history(history),
+        pending_proposal=None,
+        checklist_for=None,
+        recommendations=[],
+        tool_results=results,
+        missing_ingredient_ids=missing_ids(history.draft_recipe, s.get("missing_names", [])),
+    )
+
+
+def finish(s: CustomState, runtime: Runtime[RecipeCatalog]) -> dict:
+    response = render_response(s, runtime.context)
+    if s["event"] == "select_recipe":
+        return {"response": response}
+    log = list(s["conversation_history"])
+    if s["event"] == "user_message":
+        log.append({"role": "user", "content": s["payload"]["message"]})
+    log.append({"role": "assistant", "content": s["response"]["message"]})
+    return {"conversation_history": log, "response": response}
+
+
+@cache
+def build_customization_graph() -> CompiledStateGraph:
+    g = StateGraph(CustomState, context_schema=RecipeCatalog)
+    nodes = {
+        "interpret": interpret,
+        "constraints": constraints,
+        "assess": assess,
+        "alternatives": alternatives,
+        "preview": preview,
+        "control": control,
+        "finish": finish,
+    }
+    for name, function in nodes.items():
+        g.add_node(name, function)
+    g.add_edge(START, "interpret")
+    for name in ("interpret", "constraints", "assess"):
+        g.add_conditional_edges(name, lambda s: s["branch"])
+    for name in ("alternatives", "preview", "control"):
+        g.add_edge(name, "finish")
+    g.add_edge("finish", END)
+    return g.compile(checkpointer=False)
+
+
+def customize(s: CookMateState, event: str, *, catalog: RecipeCatalog, **payload) -> CustomState:
+    """Run a review turn. Proposed versions remain private until acceptance."""
+    require(
+        s["phase"] in {REVIEW, INGREDIENTS, TIME}
+        or (
+            s["phase"] in {SERVINGS, FINAL}
+            and event
+            in {
+                "set_servings",
+                "confirm_checklist",
+                "back_to_review",
+                "user_message",
+                "end_session",
+            }
+        ),
+        "Outside customization.",
+    )
+    e, _ = validate_event(s, {"event": event, "payload": payload})
+    inputs = {
+        **s,
+        **e.model_dump(),
+        "action": e.event,
+        "decision": None,
+        "response": None,
+        "tool_results": [],
+    }
+    result = build_customization_graph().invoke(inputs, context=catalog)
+    logger.debug("%s → %s → %s", event, result["phase"], result["response"]["message"])
+    return result
