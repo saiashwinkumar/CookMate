@@ -33,6 +33,8 @@ def index_docs(
     collection: str,
     docs: Sequence[dict],
     batch_size: int = settings.EMBEDDING_BATCH_SIZE,
+    *,
+    preserve_fields: Sequence[str] = (),
 ) -> int:
     """Upsert changed documents with stable IDs, allowing interrupted jobs to resume."""
     if batch_size < 1:
@@ -50,7 +52,16 @@ def index_docs(
     changed = []
     for point_id, doc in zip(ids, docs, strict=True):
         payload = {**doc, "embedding_model": settings.EMBEDDING_MODEL}
-        if existing.get(point_id) != payload:
+        previous = existing.get(point_id) or {}
+        if previous.get('revision_id') == payload.get('revision_id'):
+            for field in preserve_fields:
+                if field not in payload and field in previous:
+                    payload[field] = previous[field]
+        if previous == payload:
+            continue
+        if previous and all(previous.get(field) == payload.get(field) for field in ('title', 'text', 'embedding_model')):
+            client.overwrite_payload(collection, payload, points=[point_id])
+        else:
             changed.append((point_id, payload))
     for start in range(0, len(changed), batch_size):
         batch = changed[start : start + batch_size]
@@ -81,6 +92,7 @@ def instructed_query(collection: str, question: str) -> str:
     """Use the embedding task specific to this collection."""
     tasks = {
         settings.INDIA_RECIPE_COLLECTION: "Find recipes matching the requested dish or ingredients.",
+        settings.INDIA_TIPS_COLLECTION: "Find cooking guidance that explains or solves the user's problem.",
         settings.RAG_RECIPE_COLLECTION: "Find recipes matching the requested dish or ingredients.",
         settings.CULINARY_COLLECTION: "Find cooking guidance that explains or solves the user's problem.",
     }

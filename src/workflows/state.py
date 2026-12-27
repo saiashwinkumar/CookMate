@@ -215,6 +215,8 @@ def available_actions(s: CookMateState, catalog: RecipeCatalog | None = None) ->
         return [primary, "set_servings", "back_to_review", "question"]
     if phase == REVIEW:
         actions = []
+        if catalog and len(catalog.cooking_methods.get(history["recipe_id"], [])) > 1:
+            actions.append("select_cooking_method")
         minutes = s["available_time_minutes"]
         time_ok = fits_draft(s, catalog, minutes)
         if not s["missing_ingredient_ids"] and time_ok:

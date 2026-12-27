@@ -1,0 +1,104 @@
+{
+  "sample_count": 2,
+  "recipe_catalog_count": 200,
+  "recipes": [
+    {
+      "recipe_id": "fe15dc44-ca91-52f3-bc30-be26cfc7dcd8",
+      "publisher": "Swasthi",
+      "llm_status": "partial",
+      "counts": {
+        "complementary_dishes": 4,
+        "alternative_dishes": 0,
+        "step_images": 17,
+        "faqs": 13,
+        "pro_tips": 56,
+        "serving_suggestions": 10,
+        "storage_tips": 4
+      },
+      "warnings": [
+        "LLM batch 40e5de6ca784 unavailable or rejected (The model selected evidence outside its batch.)."
+      ],
+      "mapped_photos": 1
+    },
+    {
+      "recipe_id": "b8c61ade-bfbd-527c-be4e-fed27056a1f3",
+      "publisher": "Dassana",
+      "llm_status": "complete",
+      "counts": {
+        "complementary_dishes": 10,
+        "alternative_dishes": 0,
+        "step_images": 19,
+        "faqs": 3,
+        "pro_tips": 32,
+        "serving_suggestions": 9,
+        "storage_tips": 0
+      },
+      "warnings": [],
+      "mapped_photos": 1
+    }
+  ],
+  "retrieval": [
+    {
+      "recipe_id": "fe15dc44-ca91-52f3-bc30-be26cfc7dcd8",
+      "question": "How should I store and reheat leftovers?",
+      "requested_type": "storage_tips",
+      "types": [
+        "storage_tips",
+        "storage_tips",
+        "storage_tips"
+      ],
+      "scores": [
+        0.5653,
+        0.5626,
+        0.5238
+      ],
+      "source_has_storage_guidance": true
+    },
+    {
+      "recipe_id": "b8c61ade-bfbd-527c-be4e-fed27056a1f3",
+      "question": "How should I store and reheat leftovers?",
+      "requested_type": "storage_tips",
+      "types": [],
+      "scores": [],
+      "source_has_storage_guidance": false
+    }
+  ],
+  "collections": {
+    "wikibooks_recipes_v1": 162,
+    "cookmate_recipes_pilot_v1": 663,
+    "cookmate_knowledge_pilot_v1": 464,
+    "cookmate_india_catalog_v1": 200,
+    "cookmate_india_recipe_tips_v1": 127
+  },
+  "tip_collection_count": 127,
+  "recipe_vectors_unchanged": true,
+  "cache_reuse_verified": true,
+  "full_catalog": {
+    "recipe_count": 200,
+    "source_counts": {
+      "Swasthi": 100,
+      "Dassana": 100
+    },
+    "statuses": {
+      "partial": 80,
+      "complete": 120
+    },
+    "field_counts": {
+      "complementary_dishes": 670,
+      "alternative_dishes": 56,
+      "step_images": 3700,
+      "faqs": 338,
+      "pro_tips": 3768,
+      "serving_suggestions": 1173,
+      "storage_tips": 310
+    },
+    "cookable": 200,
+    "step_context": {
+      "recipes": 200,
+      "photo_assignments": 898,
+      "tip_assignments": 810
+    },
+    "procedure_converter_version": 4,
+    "context_converter_version": 7
+  }
+}

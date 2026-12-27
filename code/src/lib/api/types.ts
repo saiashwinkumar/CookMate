@@ -38,6 +38,41 @@ export type Instruction = {
   action: string
   duration: string | null
   dependencies: number[]
+  title?: string
+  monitoring_checks?: string[]
+  conditional_corrections?: string[]
+  tips?: string[]
+  equipment?: string[]
+  source_instruction_refs?: SourceInstruction[]
+  article_sources?: SourceReference[]
+}
+export type SourceInstruction = { position: number; quote: string }
+export type SourceReference = {
+  url: string
+  block_id: string
+  quote: string
+  heading?: string | null
+}
+export type RecipeExtras = {
+  faqs: { question: string; answer: string; sources: SourceReference[] }[]
+  complementary_dishes: DishRecommendation[]
+  alternative_dishes: DishRecommendation[]
+  step_images: {
+    image_url: string
+    caption: string | null
+    alt_text: string | null
+    purpose?: 'step' | 'finished'
+    sources: SourceReference[]
+  }[]
+  pro_tips: { text: string; sources: SourceReference[] }[]
+  serving_suggestions: { text: string; sources: SourceReference[] }[]
+  storage_tips: { text: string; sources: SourceReference[] }[]
+}
+export type DishRecommendation = {
+  title: string
+  url: string
+  catalog_recipe_id: RecipeID | null
+  sources: SourceReference[]
 }
 export type Recipe = {
   recipe: {
@@ -52,6 +87,10 @@ export type Recipe = {
   ingredients: Ingredient[]
   equipment: { name: string; necessity: 'required' | 'optional' | 'unspecified' }[]
   instructions: Instruction[]
+  method_id?: string
+  method_name?: string
+  serving_guidance?: SourceInstruction[]
+  storage_guidance?: SourceInstruction[]
   cooking_conditions: {
     step_id: number | null
     temperature: string | null
@@ -124,6 +163,13 @@ export type Cooking = {
   completed_steps: number[]
   active_steps: number[]
   available_steps: number[]
+  glossary?: { term: string; definition: string }[]
+  step_assistance?: {
+    portion_adjusted?: boolean
+    source_tips?: string[]
+    tips?: { text: string; source: string }[]
+    images?: { url: string; caption: string | null; alt: string | null; source: string }[]
+  }
   schedule: {
     primary?: { action: string; details: string[]; tip: string | null; recovery: string[] }
     stage?: { name: string }
@@ -162,4 +208,5 @@ export type Session = {
   >
   feedback: { rating: number; comment?: string | null } | null
   cooking: Cooking | null
+  cooking_methods?: { id: string; name: string }[]
 }

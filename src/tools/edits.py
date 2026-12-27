@@ -60,6 +60,9 @@ def scale_servings(recipe: StructuredRecipe, target_servings: int | str) -> Stru
                 item.quantity = _format_amount(parsed, factor)
         for step in changed.instructions:
             step.action = _scale_instruction_measures(step.action, recipe, factor)
+            for field in ("monitoring_checks", "conditional_corrections", "tips"):
+                setattr(step, field, [_scale_instruction_measures(text, recipe, factor)
+                                      for text in getattr(step, field)])
     return _validated_change(changed)
 
 
@@ -197,6 +200,10 @@ def substitute_ingredient(
     for step in changed.instructions:
         if step.step_id in impact["direct_step_ids"]:
             step.action = replace_name(step.action)
+            if step.title:
+                step.title = replace_name(step.title)
+            for field in ("monitoring_checks", "conditional_corrections", "tips"):
+                setattr(step, field, [replace_name(text) for text in getattr(step, field)])
     for condition in changed.cooking_conditions:
         if condition.step_id is None or condition.step_id in impact["direct_step_ids"]:
             condition.completion_indicator = replace_name(condition.completion_indicator)

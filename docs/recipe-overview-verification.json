@@ -1,0 +1,57 @@
+{
+  "python_tests": 232,
+  "python_subtests": 67,
+  "typescript": "passed",
+  "browser": "passed",
+  "first_five_completed_before_similar_recipes": true,
+  "overview": [
+    "conditional FAQs",
+    "catalog-available complementary links; unavailable plain mentions",
+    "available alternative cards; unavailable plain mentions",
+    "compact outline"
+  ],
+  "completion": [
+    "prominent serving and storage guidance",
+    "available complementary links open another recipe"
+  ],
+  "similar_recipes": {
+    "limit": 2,
+    "threshold": 0.5,
+    "comparison": "strictly greater than",
+    "excludes_current": true,
+    "available_catalog_only": true,
+    "vectors": "existing catalog vectors; no embedding calls",
+    "empty_message": "This is a unique dish!",
+    "controlled_browser_cases": [
+      "two results",
+      "unique-dish fallback"
+    ]
+  },
+  "regression_checks": [
+    "detailed 13-step cooking and All instructions unchanged",
+    "step-specific photos and cosine tips at six servings",
+    "completion navigation",
+    "deep links",
+    "mobile layout"
+  ],
+  "live_checks": {
+    "catalog": 200,
+    "beetroot_faqs": 3,
+    "beetroot_detailed_steps": 13,
+    "beetroot_similar_recipes": [
+      {
+        "recipe": "Carrot Chutney (South Indian Style)",
+        "similarity": 0.7534
+      },
+      {
+        "recipe": "Beetroot Sabzi (Beetroot Curry Recipe)",
+        "similarity": 0.7533
+      }
+    ],
+    "aloo_gobi_paratha_alternatives": {
+      "available": "Aloo Paratha",
+      "unavailable": "Aloo Palak Paratha"
+    }
+  },
+  "production_deployment": "not verified: Figma CLI unavailable"
+}

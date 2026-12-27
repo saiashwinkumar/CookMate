@@ -39,9 +39,55 @@ collection produces an actionable startup error rather than showing old data.
 
 All 200 recipes were extracted, validated, indexed and made cookable locally.
 Unknown source facts remain unknown. Instructions retain source prose and
-conservative sequential dependencies. Where a card contains alternative methods,
-the first labeled method is guided and the other sections remain in recipe notes.
+conservative sequential dependencies. Complete validated alternative methods can
+be selected before cooking; incomplete alternatives remain in the source notes.
 See [integration results and limitations](docs/india-catalog-integration.md).
+
+### Publisher article extras
+
+Opt into full-page extras with the existing ingestion command. BeautifulSoup
+extracts publisher photographs, FAQs, serving links, tips and storage guidance;
+the local ingestion model selects and classifies source evidence using a strict
+Pydantic schema. The metadata stays alongside each recipe in Qdrant under
+`recipe_extras`, and the existing recipe-detail endpoint exposes it as `extras`.
+
+Stop FastAPI before opening the local Qdrant store for ingestion:
+
+```sh
+.venv/bin/python -m src.ingestion.india --limit 2 --extras
+.venv/bin/python -m src.ingestion.india --extras
+```
+
+Use `--extras-parser-only` for HTML extraction without a model call,
+`--refresh-extras` to re-fetch and revalidate the page, and `--index-extra-tips`
+to create optional recipe-scoped passage vectors in a separate collection.
+Article extras are not fetched or generated at startup. Metadata-only updates
+reuse recipe vectors. See [extras schema, caching and commands](docs/recipe-extras.md).
+
+Guided cooking keeps monitoring instructions, corrections, and doneness cues with
+their source step. Complete source alternatives appear in the recipe overview.
+Step photos and up to two publisher tips are matched offline from the recipe's
+cached article extras. Expand **Cooking terms** during a step for brief definitions.
+The 62-term glossary draws on entries in the existing culinary index.
+See [normalization, matching rules and glossary sources](docs/cooking-assistance.md).
+The overview includes source FAQs, related dishes, a compact cooking outline
+and up to two cosine-similar catalog recipes. Completion highlights serving and
+storage guidance and links to available complementary dishes.
+See [overview behavior and verification](docs/recipe-overview.md).
+
+Build procedure and step-assistance caches from the saved cards and extras
+without taking the Qdrant lock:
+
+```sh
+.venv/bin/python -m src.ingestion.procedure
+.venv/bin/python -m src.ingestion.procedure --refresh-extras
+.venv/bin/python -m src.ingestion.procedure --llm --recipe-id RECIPE_UUID
+```
+
+The second command runs the local model on source paragraph references and saves
+the validated result for the next backend startup. Active sessions keep their
+approved snapshots. Photos and ranked tips are checked against the current
+method, instructions, ingredients, and equipment before display.
 
 ## Model configuration
 

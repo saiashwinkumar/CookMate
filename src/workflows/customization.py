@@ -362,6 +362,22 @@ def control(s: CustomState, runtime: Runtime[RecipeCatalog]) -> dict:
     catalog = runtime.context
     event = s["action"]
     payload = s["payload"]
+    if event == "select_cooking_method":
+        history = restore_history(s["recipe_history"])
+        require((payload["recipe_id"], payload["version"]) == (history.recipe_id, history.current_version),
+                "The displayed recipe has changed.")
+        methods = catalog.cooking_methods.get(history.recipe_id, [])
+        method = next((item for item in methods if item.method_id == payload["method_id"]), None)
+        require(method is not None, "That cooking method is unavailable.")
+        if method == history.draft_recipe:
+            return show("recipe_preview", "This method is selected.", get_recipe_summary(method))
+        # Selecting a source method is a new draft version and invalidates preparation approval.
+        check_restrictions(method, s["preferences"])
+        history.save_draft(method, f"Select {method.method_name}")
+        return show("recipe_preview", "Cooking method updated.", get_recipe_summary(method),
+                    recipe_history=export_history(history), checklist_for=None, target_servings=None,
+                    serving_baseline=None, recipe_enrichment=None, role_assessments={},
+                    missing_ingredient_ids=missing_ids(method, s.get("missing_names", [])))
     if event == "missing_ingredients":
         items = draft(s).ingredients
         choices = {

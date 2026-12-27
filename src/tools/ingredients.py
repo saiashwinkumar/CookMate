@@ -96,7 +96,9 @@ def get_required_equipment(recipe: StructuredRecipe) -> list[str]:
 
 def _step_mentions(recipe, index):
     """Textual hints from actions and linked completion indicators, indexed by step."""
-    hints = {step.step_id: _mentions(index, step.action) for step in recipe.instructions}
+    hints = {step.step_id: _mentions(index, ' '.join([
+        step.action, *step.monitoring_checks, *step.conditional_corrections, *step.tips,
+    ])) for step in recipe.instructions}
     for condition in recipe.cooking_conditions:
         if condition.step_id is not None:
             hints[condition.step_id].update(_mentions(index, condition.completion_indicator))

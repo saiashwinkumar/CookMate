@@ -54,8 +54,30 @@ const ingredient = (v: unknown): v is Recipe['ingredients'][number] =>
   text(v.unit) &&
   text(v.preparation_state) &&
   nil(v.optionality, (x): x is boolean => typeof x === 'boolean')
+const sourceInstruction = (v: unknown): v is NonNullable<Recipe['serving_guidance']>[number] =>
+  object(v) && int(v.position) && v.position > 0 && str(v.quote)
+const sourceReference = (
+  v: unknown,
+): v is NonNullable<Recipe['instructions'][number]['article_sources']>[number] =>
+  object(v) &&
+  str(v.url) &&
+  str(v.block_id) &&
+  str(v.quote) &&
+  (v.heading === undefined || text(v.heading))
 const instruction = (v: unknown): v is Recipe['instructions'][number] =>
-  object(v) && int(v.step_id) && str(v.action) && text(v.duration) && array(v.dependencies, int)
+  object(v) &&
+  int(v.step_id) &&
+  str(v.action) &&
+  text(v.duration) &&
+  array(v.dependencies, int) &&
+  (v.title === undefined || str(v.title)) &&
+  (v.monitoring_checks === undefined || array(v.monitoring_checks, str)) &&
+  (v.conditional_corrections === undefined || array(v.conditional_corrections, str)) &&
+  (v.tips === undefined || array(v.tips, str)) &&
+  (v.equipment === undefined || array(v.equipment, str)) &&
+  (v.source_instruction_refs === undefined ||
+    array(v.source_instruction_refs, sourceInstruction)) &&
+  (v.article_sources === undefined || array(v.article_sources, sourceReference))
 const equipment = (v: unknown): v is Recipe['equipment'][number] =>
   object(v) &&
   str(v.name) &&
@@ -66,7 +88,7 @@ const condition = (v: unknown): v is Recipe['cooking_conditions'][number] =>
   text(v.temperature) &&
   text(v.flame_intensity) &&
   text(v.completion_indicator)
-const recipe = (v: unknown): v is Recipe =>
+export const recipe = (v: unknown): v is Recipe =>
   object(v) &&
   object(v.recipe) &&
   text(v.recipe.name) &&
@@ -79,7 +101,11 @@ const recipe = (v: unknown): v is Recipe =>
   array(v.ingredients, ingredient) &&
   array(v.equipment, equipment) &&
   array(v.instructions, instruction) &&
-  array(v.cooking_conditions, condition)
+  array(v.cooking_conditions, condition) &&
+  (v.method_id === undefined || str(v.method_id)) &&
+  (v.method_name === undefined || str(v.method_name)) &&
+  (v.serving_guidance === undefined || array(v.serving_guidance, sourceInstruction)) &&
+  (v.storage_guidance === undefined || array(v.storage_guidance, sourceInstruction))
 const operation = (v: unknown): v is NonNullable<Proposal['operations']>[number] =>
   object(v) &&
   str(v.operation) &&
@@ -209,6 +235,36 @@ const cooking = (v: unknown): v is NonNullable<Session['cooking']> => {
     (!object(s.parallel) || !int(s.parallel.step_id) || !str(s.parallel.action))
   )
     return false
+  if (
+    v.glossary !== undefined &&
+    (!Array.isArray(v.glossary) ||
+      !v.glossary.every((term: unknown) => object(term) && str(term.term) && str(term.definition)))
+  )
+    return false
+  const assistance = v.step_assistance
+  if (
+    assistance !== undefined &&
+    (!object(assistance) ||
+      (assistance.portion_adjusted !== undefined &&
+        typeof assistance.portion_adjusted !== 'boolean') ||
+      (assistance.source_tips !== undefined && !array(assistance.source_tips, str)) ||
+      (assistance.tips !== undefined &&
+        (!Array.isArray(assistance.tips) ||
+          !assistance.tips.every(
+            (tip: unknown) => object(tip) && str(tip.text) && str(tip.source),
+          ))) ||
+      (assistance.images !== undefined &&
+        (!Array.isArray(assistance.images) ||
+          !assistance.images.every(
+            (photo: unknown) =>
+              object(photo) &&
+              str(photo.url) &&
+              text(photo.caption) &&
+              text(photo.alt) &&
+              str(photo.source),
+          ))))
+  )
+    return false
   return v.timers.every(
     (t) =>
       object(t) &&
@@ -275,6 +331,11 @@ function isSession(v: unknown): v is Session {
     array(v.conversation, message) &&
     (v.ingredient_groups === undefined || ingredientGroups(v.ingredient_groups)) &&
     nil(v.feedback, feedback) &&
+    (v.cooking_methods === undefined ||
+      (Array.isArray(v.cooking_methods) &&
+        v.cooking_methods.every(
+          (method: unknown) => object(method) && str(method.id) && str(method.name),
+        ))) &&
     nil(v.cooking, cooking)
   )
 }

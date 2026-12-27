@@ -6,6 +6,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
+import ollama
 from uuid import NAMESPACE_URL, uuid5
 
 from cookmate_schema import RecipeDetails, RecipeIngredient, RecipeInstruction, RecipeCookingCondition, RecipeEquipment, RecipeMetadata, StructuredRecipe
@@ -179,7 +180,8 @@ def document(row, recipe, raw):
                            'Ingredients:', *row['ingredients'], 'Instructions:', *[s.action for s in recipe.instructions]])}
 
 
-def ingest(limit=None):
+def ingest(limit=None, *, extras=False, extras_llm=True, refresh_extras=False, index_extra_tips=False,
+           procedure_llm=False):
     rows = read_manifest()
     ordered = [r for pair in zip(rows[:100], rows[100:]) for r in pair]
     selected = ordered[:limit] if limit else ordered
@@ -192,8 +194,13 @@ def ingest(limit=None):
                       'validated': False, 'indexed': False}
             try:
                 recipe, raw = prepare(row)
+                from src.ingestion.procedure import build_cached_procedure
+                methods, assisted = build_cached_procedure(row, recipe, raw, use_llm=procedure_llm,
+                                                           build_context=False)
+                status['procedure'] = {'methods': len(methods), 'llm_assisted': assisted}
                 status.update(extracted=True, validated=True)
-                index_docs(client, settings.INDIA_RECIPE_COLLECTION, [document(row, recipe, raw)])
+                index_docs(client, settings.INDIA_RECIPE_COLLECTION, [document(row, recipe, raw)],
+                           preserve_fields=('recipe_extras',))
                 status['indexed'] = True
                 print(f"{number}/{len(selected)} READY {row['source']} {row['title']}", flush=True)
             except Exception as exc:
@@ -201,6 +208,31 @@ def ingest(limit=None):
                     client.set_payload(settings.INDIA_RECIPE_COLLECTION, {'ready': False}, points=[row['id']])
                 status['error'] = f'{type(exc).__name__}: {str(exc)[:500]}'
                 print(f"{number}/{len(selected)} FAILED {row['id']} {status['error']}", flush=True)
+            if status['indexed'] and extras:
+                from src.ingestion.extras import prepare_extras, attach_extras, index_tips
+                from src.schemas.recipe_extras import EXTRA_FIELDS
+                try:
+                    result = prepare_extras(row, recipe, use_llm=extras_llm, refresh=refresh_extras)
+                    attach_extras(client, row, result)
+                    status['extras'] = {'status': result.llm_status, 'page_hash': result.page_hash,
+                        'counts': {field: len(getattr(result, field)) for field in EXTRA_FIELDS},
+                        'warnings': result.warnings}
+                    if index_extra_tips:
+                        status['extras']['tips_indexed'] = index_tips(client, result)
+                    from src.ingestion.procedure import read_methods
+                    from src.ingestion.step_context import build_associations
+                    try:
+                        build_associations(row, read_methods(row['id'], recipe, raw), result)
+                        status['extras']['step_context'] = 'ready'
+                    except (ConnectionError, OSError, ValueError, ollama.ResponseError) as exc:
+                        status['extras']['step_context'] = f'unavailable ({type(exc).__name__})'
+                    print(f"{number}/{len(selected)} EXTRAS {result.llm_status} {row['title']}", flush=True)
+                except Exception as exc:
+                    # Optional page extras must never make a valid cooking recipe unavailable.
+                    status['extras'] = {'status': 'failed', 'error': f'{type(exc).__name__}: {str(exc)[:300]}'}
+                    print(f"{number}/{len(selected)} EXTRAS FAILED {row['id']} {status['extras']['error']}", flush=True)
+            elif status['indexed'] and 'extras' in results.get(row['id'], {}):
+                status['extras'] = results[row['id']]['extras']
             results[row['id']] = status
             output = {'manifest_count': len(rows), 'source_counts': dict(Counter(r['source'] for r in rows)),
                       'recipes': results, 'embedding_model': settings.EMBEDDING_MODEL,
@@ -213,6 +245,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--limit', type=int)
     parser.add_argument('--audit', action='store_true')
+    parser.add_argument('--extras', action='store_true', help='Extract publisher article extras with the local ingestion LLM')
+    parser.add_argument('--extras-parser-only', action='store_true', help='Extract HTML-backed extras without a model call')
+    parser.add_argument('--refresh-extras', action='store_true', help='Fetch fresh page HTML and recheck the source card')
+    parser.add_argument('--index-extra-tips', action='store_true', help='Also index individual tips/FAQs in a dedicated collection')
+    parser.add_argument('--procedure-llm', action='store_true', help='Normalize source procedure roles with the local ingestion model')
     args = parser.parse_args()
     if args.audit:
         rows = read_manifest()
@@ -221,8 +258,12 @@ def main():
         return
     if args.limit is not None and not 1 <= args.limit <= 200:
         parser.error('--limit must be between 1 and 200')
-    report = ingest(args.limit)
+    report = ingest(args.limit, extras=args.extras or args.extras_parser_only or args.refresh_extras or args.index_extra_tips,
+                    extras_llm=not args.extras_parser_only, refresh_extras=args.refresh_extras,
+                    index_extra_tips=args.index_extra_tips, procedure_llm=args.procedure_llm)
     print('Ready:', sum(s['indexed'] for s in report['recipes'].values()), 'of 200', flush=True)
+    if args.extras or args.extras_parser_only or args.refresh_extras or args.index_extra_tips:
+        print('Extras:', dict(Counter(s['extras']['status'] for s in report['recipes'].values() if 'extras' in s)), flush=True)
 
 
 if __name__ == '__main__':

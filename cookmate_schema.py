@@ -4,6 +4,7 @@ from graphlib import CycleError, TopologicalSorter
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from src.schemas.recipe_extras import SourceReference
 
 
 RECIPE_EXTRACTION_VERSION = "1.2.0"
@@ -53,6 +54,11 @@ class RecipeEquipment(RecipeSchemaModel):
     necessity: Literal["required", "optional", "unspecified"]
 
 
+class SourceInstruction(RecipeSchemaModel):
+    position: int = Field(gt=0, description="One-based paragraph position in the original recipe card.")
+    quote: str
+
+
 class RecipeInstruction(RecipeSchemaModel):
     step_id: int = Field(gt=0)
     action: str = Field(
@@ -66,6 +72,13 @@ class RecipeInstruction(RecipeSchemaModel):
     dependencies: list[int] = Field(
         description="IDs of prerequisite steps, not subsequent steps; [] for independent roots."
     )
+    title: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    monitoring_checks: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    conditional_corrections: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    tips: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    equipment: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    source_instruction_refs: list[SourceInstruction] = Field(default_factory=list, exclude_if=lambda value: not value)
+    article_sources: list[SourceReference] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
 class RecipeCookingCondition(RecipeSchemaModel):
@@ -87,6 +100,10 @@ class RecipeContent(RecipeSchemaModel):
     equipment: list[RecipeEquipment]
     instructions: list[RecipeInstruction]
     cooking_conditions: list[RecipeCookingCondition]
+    method_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    method_name: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    serving_guidance: list[SourceInstruction] = Field(default_factory=list, exclude_if=lambda value: not value)
+    storage_guidance: list[SourceInstruction] = Field(default_factory=list, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def validate_process_graph(self):
@@ -100,6 +117,9 @@ class RecipeContent(RecipeSchemaModel):
             raise ValueError("Ingredient IDs must be unique within a recipe.")
 
         for step in self.instructions:
+            positions = [ref.position for ref in step.source_instruction_refs]
+            if len(positions) != len(set(positions)):
+                raise ValueError(f"Step {step.step_id} repeats a source paragraph.")
             refs = step.ingredient_ids or []
             if len(refs) != len(set(refs)) or not set(refs) <= known:
                 raise ValueError(f"Step {step.step_id} has duplicate or unknown ingredient IDs.")

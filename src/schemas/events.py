@@ -34,6 +34,10 @@ class RecipeRef(SelectRecipe):
     version: ID
 
 
+class SelectMethod(RecipeRef):
+    method_id: Text
+
+
 class Message(Payload):
     message: Text
 
@@ -99,6 +103,7 @@ RULES = {
     "browse_recipes": (Payload, {DISCOVERY}, None),
     "search_recipes": (Search, {DISCOVERY}, None),
     "select_recipe": (SelectRecipe, {DISCOVERY, REVIEW}, REVIEW),
+    "select_cooking_method": (SelectMethod, {REVIEW}, None),
     "back_to_home": (Payload, {REVIEW}, DISCOVERY),
     "user_message": (Message, {DISCOVERY, REVIEW, COOK}, None),
     "cancel": (Payload, LIVE, None),

@@ -1,0 +1,57 @@
+{
+  "recipes": 200,
+  "sources": {
+    "Swasthi": 100,
+    "Dassana": 100
+  },
+  "workflow_verification": {
+    "steps": 3327,
+    "methods_completed": 215,
+    "recipes": 200
+  },
+  "failures": [],
+  "notes": "Offline source-card workflows with isolated SQLite and in-memory Qdrant; stub vectors, no search relevance claim.",
+  "python_tests": 228,
+  "python_subtests": 67,
+  "typescript": "passed",
+  "browser": "passed",
+  "live_frontend": {
+    "url": "http://localhost:3000",
+    "status": 200,
+    "catalog": 200,
+    "guided_cooking": 200
+  },
+  "procedure_cache": {
+    "recipes": 200,
+    "methods": 215,
+    "llm_classified": 0,
+    "article_enriched": 1
+  },
+  "step_context": {
+    "recipes": 200,
+    "photo_assignments": 898,
+    "tip_assignments": 810
+  },
+  "beetroot": {
+    "recipe_id": "18fbc305-c3fb-554d-9692-76667f549d77",
+    "cooking_steps": 13,
+    "serving_guidance": 2,
+    "storage_guidance": 1,
+    "all_photos": 17,
+    "mapped_process_photos": 15,
+    "expert_tips": 12,
+    "live_publisher_matches_cache": true,
+    "live_frontend_verified": true
+  },
+  "recipe_vectors_unchanged": true,
+  "collections_unchanged": true,
+  "production_deployment": "not verified: Figma CLI unavailable",
+  "scaled_step_media": {
+    "servings": 6,
+    "inline_photo_pixels_loaded": true,
+    "cosine_ranked_tips_visible": true,
+    "overview_gallery_absent_during_cooking": true,
+    "existing_sessions_checked_without_progress_changes": true,
+    "runtime_embedding_calls": false
+  }
+}

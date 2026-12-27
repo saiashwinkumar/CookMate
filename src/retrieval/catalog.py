@@ -33,6 +33,7 @@ class RecipeCatalog:
     recipe_collection: str | None = None
     catalog_id: str | None = None
     exclusive: bool = False
+    cooking_methods: dict[int | str, list[StructuredRecipe]] = field(default_factory=dict)
 
     def discovery_cards(self):
         if self.listings:

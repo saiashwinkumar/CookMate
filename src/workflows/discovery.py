@@ -63,6 +63,10 @@ def format_cards_node(s: DiscoveryState, runtime: Runtime[RecipeCatalog]) -> dic
     return card_response(s["selected_ids"], runtime.context)
 
 
+def respond_node(state: DiscoveryState, runtime: Runtime[RecipeCatalog]) -> dict:
+    return {"response": render_response(state, runtime.context)}
+
+
 def parse_search_node(s: DiscoveryState) -> dict:
     payload = s["payload"]
     text = payload["query"] if s["event"] == "search_recipes" else payload["message"]
@@ -180,7 +184,7 @@ def build_discovery_graph() -> CompiledStateGraph:
     builder.add_edge("parse_search", "retrieve_candidates")
     builder.add_edge("retrieve_candidates", "rerank_candidates")
     builder.add_edge("rerank_candidates", "format_cards")
-    builder.add_node("respond", lambda s: {"response": render_response(s)})
+    builder.add_node("respond", respond_node)
     for name in ("browse_catalog", "format_cards", "select_recipe"):
         builder.add_edge(name, "respond")
     builder.add_edge("respond", END)

@@ -19,3 +19,4 @@ cookmate_india/models/
 data/india_catalog/
 
 data/qdrant/collection/cookmate_india_catalog_v1/
+data/qdrant/collection/cookmate_india_recipe_tips_v1/

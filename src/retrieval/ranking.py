@@ -84,3 +84,25 @@ def random_diverse_ids(ids, vectors, k=4, threshold=0.80, seed=None):
     pool = pool[scores[pool] <= best + settings.DIVERSITY_TOLERANCE]
     pick = rng.choice(pool)
     return [ids[index] for index in groups[pick]], float(scores[pick])
+
+
+def similar_recipe_ids(recipe_id, ids, vectors, *, k=settings.SIMILAR_RECIPE_COUNT,
+                       threshold=settings.SIMILAR_RECIPE_THRESHOLD):
+    """Rank other available catalog IDs by cosine of their existing vectors."""
+    if recipe_id not in vectors or k < 1:
+        return []
+    query = np.asarray(vectors[recipe_id], dtype=float)
+    if query.ndim != 1 or not np.isfinite(query).all() or np.linalg.norm(query) == 0:
+        return []
+    query = query / np.linalg.norm(query)
+    matches = []
+    for rid in set(ids):
+        if rid == recipe_id or rid not in vectors:
+            continue
+        vector = np.asarray(vectors[rid], dtype=float)
+        if vector.shape != query.shape or not np.isfinite(vector).all() or np.linalg.norm(vector) == 0:
+            continue
+        score = float(np.clip(np.dot(query, vector / np.linalg.norm(vector)), -1., 1.))
+        if score > threshold + 1e-12:
+            matches.append({'id':rid, 'score':score})
+    return sorted(matches, key=lambda match: (-match['score'], str(match['id'])))[:k]
