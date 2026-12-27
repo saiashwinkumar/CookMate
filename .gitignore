@@ -10,3 +10,12 @@ __pycache__/
 data/qdrant/.lock
 data/cookmate_sessions.sqlite*
 data/.recipe_enrichment/
+
+data/.guided_recipes/
+
+cookmate_india/private/
+cookmate_india/db/
+cookmate_india/models/
+data/india_catalog/
+
+data/qdrant/collection/cookmate_india_catalog_v1/

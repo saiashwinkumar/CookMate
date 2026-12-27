@@ -6,7 +6,7 @@ from shutil import copytree
 from tempfile import TemporaryDirectory
 
 from src.config import settings
-from src.retrieval.catalog import load_catalog
+from src.retrieval.catalog import load_legacy_catalog as load_catalog
 from src.retrieval.qdrant import open_client
 
 

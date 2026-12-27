@@ -48,6 +48,7 @@ from src.workflows.state import (
     conversational_message,
     plan_adaptation,
     render_response,
+    unanswered_question,
 )
 
 
@@ -145,11 +146,10 @@ def validate_event(s: CookMateState, raw: dict) -> tuple[UserEvent, SessionPhase
                 == (h["recipe_id"], h["current"]),
                 "Stale proposal.",
             )
-    if name in {"submit_ingredients", "convert_unit"}:
+    if name == "submit_ingredients":
         recipe = restore_history(h).draft_recipe
         valid = {item.ingredient_id for item in recipe.ingredients}
-        ids = p["ingredient_ids"] if name == "submit_ingredients" else [p["ingredient_id"]]
-        require(set(ids) <= valid, "Unknown ingredient ID.")
+        require(set(p["ingredient_ids"]) <= valid, "Unknown ingredient ID.")
     if name in {"confirm_serving_baseline", "set_servings"}:
         recipe = restore_history(h).draft_recipe
         count = serving_count(recipe)
@@ -355,6 +355,10 @@ def _cooking_event(s: CookingState, runtime: Runtime[CookingContext]) -> dict:
         context["schedule"] = _schedule(s, session, runtime)
         intent = AgentTools().cooking_intent(context)
         decision = intent.model_dump(exclude={"answer", "estimate"})
+        if not intent.answerable:
+            message = intent.answer or 'I need more information to answer that reliably. Could you clarify the ingredient or step?'
+            return {**update, 'session': session, 'route': 'save_turn', 'decision': decision,
+                    **_reply('text', message, pending_request=unanswered_question(message))}
         if intent.intent in CHANGE_INTENTS:
             action = "adaptation"
         elif intent.intent in {"problem", "recovery"}:
@@ -385,6 +389,7 @@ def _cooking_event(s: CookingState, runtime: Runtime[CookingContext]) -> dict:
                         "clarification" if intent.intent == "clarify" else "text",
                         message,
                         advice,
+                        **({'pending_request': unanswered_question(message)} if intent.intent == 'clarify' else {}),
                     ),
                 }
             action = "question"
@@ -544,7 +549,8 @@ def _answer_question(s: CookingState, runtime: Runtime[CookingContext]) -> dict:
     answer = _guidance(s, runtime, recovery=False)
     estimate = StartingAmount.model_validate(answer["estimate"]) if answer.get("estimate") else None
     message, advice = _amount_advice(s["session"], answer["answer"], estimate)
-    return _reply("text", message, {"sources": answer["sources"], **advice})
+    return _reply("text", message, {"sources": answer["sources"], **advice},
+                  **({'pending_request': unanswered_question(message)} if not answer.get('answerable', True) else {}))
 
 
 def _evaluate_recovery(s: CookingState, runtime: Runtime[CookingContext]) -> dict:
@@ -637,7 +643,11 @@ def _save_turn(s: CookingState, runtime: Runtime[CookingContext]) -> dict:
         prepare_tips(s, session)
     if "message" in s["payload"]:
         sessions.record_message(session, "user", s["payload"]["message"])
+        session.conversation_history[-1]['kind'] = 'chat'
     sessions.record_message(session, "assistant", conversational_message(s["response"]["message"]))
+    session.conversation_history[-1].update(
+        kind='chat' if 'message' in s['payload'] else 'workflow',
+        sources=s['response'].get('data', {}).get('sources', []))
     changes = {
         "conversation_history": session.conversation_history,
         "cooking_session": sessions.export_cooking_session(session),

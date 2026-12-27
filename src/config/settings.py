@@ -14,6 +14,9 @@ load_dotenv(BASE_DIR / ".env", override=False, interpolate=False)
 
 DATA_DIR = BASE_DIR / "data"
 SESSION_DB_PATH = DATA_DIR / "cookmate_sessions.sqlite"
+ACTIVE_RECIPE_CATALOG = "india_200"
+INDIA_RECIPE_COLLECTION = "cookmate_india_catalog_v1"
+INDIA_CACHE_PATH = DATA_DIR / "india_catalog"
 RAW_DIR = DATA_DIR / "raw"
 PROCESSED_DIR = DATA_DIR / "processed"
 REFERENCE_DIR = DATA_DIR / "reference"
@@ -97,6 +100,7 @@ ENABLE_RECIPE_ENRICHMENT = os.getenv("ENABLE_RECIPE_ENRICHMENT", "false").lower(
     "yes",
 }
 RECIPE_ENRICHMENT_CACHE = DATA_DIR / ".recipe_enrichment"
+GUIDED_RECIPE_CACHE = DATA_DIR / ".guided_recipes"
 RECIPE_ENRICHMENT_EVIDENCE_VERSION = os.getenv("RECIPE_ENRICHMENT_EVIDENCE_VERSION", "1")
 ENRICHMENT_OPTIONS = {"temperature": 0, "num_ctx": 16384}
 
@@ -116,6 +120,8 @@ EMBEDDING_BATCH_SIZE = 8
 
 QDRANT_PATH = DATA_DIR / "qdrant"
 
+# Historical ingestion/notebook collections. Runtime recipe retrieval uses the
+# active RecipeCatalog.recipe_collection; these archives are never fallbacks.
 RECIPE_COLLECTION = "wikibooks_recipes_v1"
 RAG_RECIPE_COLLECTION = "cookmate_recipes_pilot_v1"
 CULINARY_COLLECTION = "cookmate_knowledge_pilot_v1"

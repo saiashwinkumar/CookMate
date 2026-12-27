@@ -80,6 +80,7 @@ def collection_docs(client: QdrantClient, collection: str) -> list[dict]:
 def instructed_query(collection: str, question: str) -> str:
     """Use the embedding task specific to this collection."""
     tasks = {
+        settings.INDIA_RECIPE_COLLECTION: "Find recipes matching the requested dish or ingredients.",
         settings.RAG_RECIPE_COLLECTION: "Find recipes matching the requested dish or ingredients.",
         settings.CULINARY_COLLECTION: "Find cooking guidance that explains or solves the user's problem.",
     }

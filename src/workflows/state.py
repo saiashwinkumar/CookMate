@@ -185,9 +185,13 @@ def available_actions(s: CookMateState, catalog: RecipeCatalog | None = None) ->
     if phase == COOK:
         return _cooking_actions(s)
     if s["pending_proposal"]:
-        return ["accept_proposal", "reject_proposal", "user_message", "cancel"]
+        if phase != REVIEW:
+            return ["question", "cancel"]
+        return ["accept_proposal", "reject_proposal", "user_message", "question", "cancel"]
     if s["pending_request"]:
-        return ["user_message", "cancel"]
+        if phase != REVIEW:
+            return ["question", "cancel"]
+        return ["user_message", "question", "cancel"]
     if phase == DISCOVERY:
         if s["recommendations"]:
             return ["select_recipe", "search_recipes"]
@@ -203,12 +207,12 @@ def available_actions(s: CookMateState, catalog: RecipeCatalog | None = None) ->
             if serving_count(recipe) is not None or confirmed_baseline(s)
             else "confirm_serving_baseline"
         )
-        return [action, "back_to_review", "user_message"]
+        return [action, "back_to_review", "question"]
     history = s["recipe_history"]
     if phase == FINAL:
         ref = {"recipe_id": history["recipe_id"], "version": history["current"]}
         primary = "start_cooking" if s["checklist_for"] == ref else "confirm_checklist"
-        return [primary, "set_servings", "back_to_review", "user_message"]
+        return [primary, "set_servings", "back_to_review", "question"]
     if phase == REVIEW:
         actions = []
         minutes = s["available_time_minutes"]
@@ -232,6 +236,7 @@ def available_actions(s: CookMateState, catalog: RecipeCatalog | None = None) ->
             "missing_ingredients",
             "insufficient_time",
             "user_message",
+            "question",
             "back_to_home",
         ]
     raise ValueError(f"Unknown session phase {phase!r}.")
@@ -242,6 +247,11 @@ def conversational_message(message: str) -> str:
     message = re.sub(r"\[([^\]\n]+)\]\(https?://[^\s)]+\)", r"\1", message)
     message = re.sub(r" ?\[(?:sources?\s*)?\d+(?:\s*,\s*\d+)*\]", "", message, flags=re.I)
     return re.sub(r"https?://[^\s<>]+", "", message).strip()
+
+
+def unanswered_question(message: str) -> dict:
+    """Keep progress gated until an unsupported question is clarified or canceled."""
+    return {'kind': 'unanswered_question', 'question': message}
 
 
 def render_response(
@@ -573,7 +583,13 @@ def plan_adaptation(s: CookMateState, catalog: RecipeCatalog, message: str) -> d
             }
             for group in plan.compound_replacements
         ],
-        "preview": get_recipe_summary(candidate),
+        "preview": {
+            **get_recipe_summary(candidate),
+            "instructions": [
+                {"step_id": step.step_id, "action": step.action}
+                for step in candidate.instructions
+            ],
+        },
         "sources": [{k: v for k, v in e.items() if k != "text"} for e in evidence],
         "notes": ["Would you like me to apply these changes?"],
     }

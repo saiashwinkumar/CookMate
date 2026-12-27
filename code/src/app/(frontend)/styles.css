@@ -1,0 +1,41 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: 'DM Sans', sans-serif;
+  --font-display: 'Playfair Display', Georgia, serif;
+  --color-paper: #f9f7f1;
+  --color-ink: #192c23;
+  --color-muted: #526358;
+  --color-line: #e2e4d8;
+  --color-pine: #1d4233;
+  --color-moss: #e9eee1;
+}
+
+@layer base {
+  body { background: var(--color-paper); color: var(--color-ink); }
+  button:not(:disabled) { cursor: pointer; }
+  :focus-visible { outline: 2px solid #a35439; outline-offset: 3px; }
+}
+
+.figma-custom-code-fragment {
+  display: contents;
+}
+
+.figma-bypass-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 2147483647;
+  transform: translateY(-150%);
+  border-radius: 6px;
+  background: #111827;
+  color: #fff;
+  padding: 8px 12px;
+  font: 600 14px/1.2 system-ui, sans-serif;
+  text-decoration: none;
+}
+
+.figma-bypass-link:focus {
+  transform: translateY(0);
+}

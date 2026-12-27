@@ -1,0 +1,272 @@
+[
+  {
+    "question": "paneer butter masala",
+    "expected_id": "fe15dc44-ca91-52f3-bc30-be26cfc7dcd8",
+    "expected_title": "Paneer Butter Masala Recipe",
+    "split": "development",
+    "dense_rank": 1,
+    "hybrid_rank": 1,
+    "hybrid_first": "Paneer Butter Masala Recipe"
+  },
+  {
+    "question": "aloo bonda",
+    "expected_id": "0f06448f-c115-5cf0-8a01-bb6146c215c4",
+    "expected_title": "Aloo Bonda Recipe",
+    "split": "development",
+    "dense_rank": 1,
+    "hybrid_rank": 1,
+    "hybrid_first": "Aloo Bonda Recipe"
+  },
+  {
+    "question": "a South Indian chickpea curry with coconut",
+    "expected_id": "9a3870ec-1a4d-5066-8efa-49bae9c44f4e",
+    "expected_title": "Kadala Curry Recipe",
+    "split": "development",
+    "dense_rank": 37,
+    "hybrid_rank": 1,
+    "hybrid_first": "Kadala Curry Recipe"
+  },
+  {
+    "question": "spinach and cottage cheese",
+    "expected_id": "f9fcf63e-d09f-552d-8beb-7aa1a9ccaaf0",
+    "expected_title": "Palak Paneer Recipe",
+    "split": "development",
+    "dense_rank": 3,
+    "hybrid_rank": 1,
+    "hybrid_first": "Palak Paneer Recipe"
+  },
+  {
+    "question": "lemon rice with peanuts",
+    "expected_id": "1c5bfec5-d221-51fc-90c3-c5f0cae41721",
+    "expected_title": "Lemon Rice Recipe (Chitranna)",
+    "split": "development",
+    "dense_rank": 1,
+    "hybrid_rank": 1,
+    "hybrid_first": "Lemon Rice Recipe (Chitranna)"
+  },
+  {
+    "question": "carrot halwa",
+    "expected_id": "4776fbd4-2580-56e5-b1cd-9d26dc118a54",
+    "expected_title": "Gajar Ka Halwa (Traditional Carrot Halwa Recipe)",
+    "split": "development",
+    "dense_rank": 1,
+    "hybrid_rank": 1,
+    "hybrid_first": "Gajar Ka Halwa (Traditional Carrot Halwa Recipe)"
+  },
+  {
+    "question": "garlic rasam",
+    "expected_id": "513d82ef-433f-57e2-bbaa-34b641b38f6b",
+    "expected_title": "Garlic Rasam (Poondu Rasam)",
+    "split": "development",
+    "dense_rank": 1,
+    "hybrid_rank": 1,
+    "hybrid_first": "Garlic Rasam (Poondu Rasam)"
+  },
+  {
+    "question": "tamarind chutney",
+    "expected_id": "ebb4b246-c9e6-5b4e-b058-6864c2848b58",
+    "expected_title": "Tamarind Chutney Recipe (Sweet Imli Chutney)",
+    "split": "development",
+    "dense_rank": 1,
+    "hybrid_rank": 1,
+    "hybrid_first": "Tamarind Chutney Recipe (Sweet Imli Chutney)"
+  },
+  {
+    "question": "potato stuffed paratha",
+    "expected_id": "ac988d9c-4223-543a-9fe3-c8a8089cefed",
+    "expected_title": "Aloo Paratha Recipe (Stuffed Potato Paratha)",
+    "split": "development",
+    "dense_rank": 1,
+    "hybrid_rank": 1,
+    "hybrid_first": "Aloo Paratha Recipe (Stuffed Potato Paratha)"
+  },
+  {
+    "question": "egg biryani",
+    "expected_id": "c8680e38-d74a-50a9-80e1-f7858a050f11",
+    "expected_title": "Egg biryani",
+    "split": "development",
+    "dense_rank": 1,
+    "hybrid_rank": 1,
+    "hybrid_first": "Egg biryani"
+  },
+  {
+    "question": "smoky mashed eggplant with tomato and onion",
+    "expected_id": "9c524542-b0a2-5502-b013-e3b92a6d3a5b",
+    "expected_title": "Baingan Bharta Recipe (Eggplant Bharta)",
+    "split": "development",
+    "dense_rank": 2,
+    "hybrid_rank": 1,
+    "hybrid_first": "Baingan Bharta Recipe (Eggplant Bharta)"
+  },
+  {
+    "question": "kidney bean curry",
+    "expected_id": "d4e37337-ce85-5908-be90-11512e8d61a8",
+    "expected_title": "Rajma Recipe (Rajma Masala)",
+    "split": "development",
+    "dense_rank": 1,
+    "hybrid_rank": 1,
+    "hybrid_first": "Rajma Recipe (Rajma Masala)"
+  },
+  {
+    "question": "steamed fermented rice and lentil cakes",
+    "expected_id": "37aa6bde-aeb0-5cec-8827-fa16e6a7d414",
+    "expected_title": "Idli Recipe (Idli Batter Recipe with Pro Tips)",
+    "split": "development",
+    "dense_rank": 23,
+    "hybrid_rank": 1,
+    "hybrid_first": "Idli Recipe (Idli Batter Recipe with Pro Tips)"
+  },
+  {
+    "question": "yogurt rice with mustard seeds",
+    "expected_id": "d9420f88-5108-5d13-92f6-d8cf9b60afd5",
+    "expected_title": "Curd Rice Recipe",
+    "split": "development",
+    "dense_rank": 4,
+    "hybrid_rank": 1,
+    "hybrid_first": "Curd Rice Recipe"
+  },
+  {
+    "question": "yellow cucumber lentils",
+    "expected_id": "87732cdb-1ab0-58cf-aabf-e56839d9c43d",
+    "expected_title": "Dosakaya Pappu",
+    "split": "development",
+    "dense_rank": 112,
+    "hybrid_rank": 1,
+    "hybrid_first": "Dosakaya Pappu"
+  },
+  {
+    "question": "crispy tapioca pearl fritters",
+    "expected_id": "19257590-79cb-5b8a-b15f-d2ad19b7f52c",
+    "expected_title": "Sabudana Vada Recipe (with Air-fryer option)",
+    "split": "development",
+    "dense_rank": 12,
+    "hybrid_rank": 1,
+    "hybrid_first": "Sabudana Vada Recipe (with Air-fryer option)"
+  },
+  {
+    "question": "scrambled paneer",
+    "expected_id": "e279dee8-c705-509d-a2eb-31058c674844",
+    "expected_title": "Paneer Bhurji Recipe",
+    "split": "development",
+    "dense_rank": 6,
+    "hybrid_rank": 1,
+    "hybrid_first": "Paneer Bhurji Recipe"
+  },
+  {
+    "question": "jackfruit biryani",
+    "expected_id": "90e9ee6e-227c-5ce2-bf90-0c1992e4d40b",
+    "expected_title": "Kathal Biryani | Jackfruit Biryani",
+    "split": "development",
+    "dense_rank": 1,
+    "hybrid_rank": 1,
+    "hybrid_first": "Kathal Biryani | Jackfruit Biryani"
+  },
+  {
+    "question": "creamy black lentils with butter",
+    "expected_id": "6b585a07-8d87-5a8f-b346-dfa11243c412",
+    "expected_title": "Dal Makhani Recipe (Authentic Punjabi Style)",
+    "split": "development",
+    "dense_rank": 63,
+    "hybrid_rank": 1,
+    "hybrid_first": "Dal Makhani Recipe (Authentic Punjabi Style)"
+  },
+  {
+    "question": "moong dal dessert with coconut milk and jaggery",
+    "expected_id": "872eec36-edce-5ecb-9bfa-bbba2075fb5b",
+    "expected_title": "Paruppu Payasam | Moong Dal Payasam",
+    "split": "development",
+    "dense_rank": 1,
+    "hybrid_rank": 1,
+    "hybrid_first": "Paruppu Payasam | Moong Dal Payasam"
+  },
+  {
+    "question": "cauliflower and potatoes for roti",
+    "expected_id": "6c6a87fa-eb17-5b90-969a-cf6c668c13d6",
+    "expected_title": "Aloo Gobi Recipe (Cauliflower Potato Curry)",
+    "split": "fresh",
+    "dense_rank": 1,
+    "hybrid_rank": 1,
+    "hybrid_first": "Aloo Gobi Recipe (Cauliflower Potato Curry)"
+  },
+  {
+    "question": "breakfast using vermicelli",
+    "expected_id": "24859210-71fc-574d-900d-60b7f6a122fd",
+    "expected_title": "Semiya Upma Recipe (Vermicelli Upma)",
+    "split": "fresh",
+    "dense_rank": 5,
+    "hybrid_rank": 1,
+    "hybrid_first": "Semiya Upma Recipe (Vermicelli Upma)"
+  },
+  {
+    "question": "a roti made of finger millet",
+    "expected_id": "6bac9a1b-067f-5cec-9779-976caca61621",
+    "expected_title": "Ragi Roti Recipe (Ragi Rotti)",
+    "split": "fresh",
+    "dense_rank": 1,
+    "hybrid_rank": 1,
+    "hybrid_first": "Ragi Roti Recipe (Ragi Rotti)"
+  },
+  {
+    "question": "basmati flavoured with cumin",
+    "expected_id": "5861b75f-e614-587b-ab48-237cb5f260c9",
+    "expected_title": "Jeera Rice Recipe",
+    "split": "fresh",
+    "dense_rank": 15,
+    "hybrid_rank": 1,
+    "hybrid_first": "Jeera Rice Recipe"
+  },
+  {
+    "question": "keerai kootu",
+    "expected_id": "ebc933be-3905-52bf-a1db-e5ac6b916440",
+    "expected_title": "Keerai Kootu (Spinach Kootu)",
+    "split": "fresh",
+    "dense_rank": 1,
+    "hybrid_rank": 1,
+    "hybrid_first": "Keerai Kootu (Spinach Kootu)"
+  },
+  {
+    "question": "vada soaked in curd",
+    "expected_id": "d8d84f85-8436-5bd9-9f8b-1ddc0d8c9141",
+    "expected_title": "Dahi Vada Recipe (Dahi Bhalla)",
+    "split": "fresh",
+    "dense_rank": 35,
+    "hybrid_rank": 1,
+    "hybrid_first": "Dahi Vada Recipe (Dahi Bhalla)"
+  },
+  {
+    "question": "groundnut chutney for dosa",
+    "expected_id": "8906aadf-4396-5927-97e0-7d5385f9e667",
+    "expected_title": "Peanut Chutney Recipe (Groundnut Chutney)",
+    "split": "fresh",
+    "dense_rank": 1,
+    "hybrid_rank": 1,
+    "hybrid_first": "Peanut Chutney Recipe (Groundnut Chutney)"
+  },
+  {
+    "question": "milk balls soaked in sugar syrup",
+    "expected_id": "2c0de66a-4fb9-5926-89d8-7d14f8e3f53e",
+    "expected_title": "Gulab Jamun Recipe",
+    "split": "fresh",
+    "dense_rank": 3,
+    "hybrid_rank": 2,
+    "hybrid_first": "Rasgulla recipe"
+  },
+  {
+    "question": "paratha with a radish filling",
+    "expected_id": "89e9ab7d-be38-5bbd-b2b8-07258f05d74d",
+    "expected_title": "Mooli Paratha Recipe (Stuffed Radish Paratha)",
+    "split": "fresh",
+    "dense_rank": 1,
+    "hybrid_rank": 1,
+    "hybrid_first": "Mooli Paratha Recipe (Stuffed Radish Paratha)"
+  },
+  {
+    "question": "chutney made from carrots",
+    "expected_id": "f552d047-191f-503c-8829-d68393288662",
+    "expected_title": "Carrot Chutney (South Indian Style)",
+    "split": "fresh",
+    "dense_rank": 1,
+    "hybrid_rank": 1,
+    "hybrid_first": "Carrot Chutney (South Indian Style)"
+  }
+]

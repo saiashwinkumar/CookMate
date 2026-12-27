@@ -237,6 +237,7 @@ def extract_recipe(
     model: str | None = None,
     extraction_version: str = RECIPE_EXTRACTION_VERSION,
     max_attempts: int = settings.EXTRACTION_ATTEMPTS,
+    ingestion: bool = True,
 ) -> StructuredRecipe:
     """Extract one recipe from a KB document/Qdrant payload or an LLM answer string.
 
@@ -271,7 +272,7 @@ def extract_recipe(
         revision_id=revision_id,
         extraction_version=extraction_version,
     )
-    extraction_model = model or settings.INGESTION_LLM_MODEL
+    extraction_model = model or (settings.INGESTION_LLM_MODEL if ingestion else settings.PRIMARY_LLM_MODEL)
     schema = RecipeContent.model_json_schema()
     messages = [
         {
@@ -289,7 +290,7 @@ def extract_recipe(
     for attempt in range(max_attempts):
         extraction_response = chat(
             task="recipe_extraction",
-            ingestion=True,
+            ingestion=ingestion,
             model=extraction_model,
             messages=messages,
             format=schema,

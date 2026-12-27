@@ -50,6 +50,7 @@ from src.workflows.state import (
     load_review,
     plan_adaptation,
     render_response,
+    unanswered_question,
 )
 
 logger = logging.getLogger(__name__)
@@ -87,6 +88,8 @@ def edit_decision(operations: list[dict]) -> dict:
 def interpret(s: CustomState) -> dict:
     event = s["event"]
     payload = s["payload"]
+    if event == 'question':
+        return {'branch': 'question'}
     if event in {"submit_ingredients", "submit_time"}:
         return {"branch": "constraints"}
     if event != "user_message":
@@ -106,6 +109,28 @@ def interpret(s: CustomState) -> dict:
         "decision": reply.decision.model_dump(mode="json"),
         **_route_reply(s, review, reply),
     }
+
+
+def answer_question(s: CustomState, runtime: Runtime[RecipeCatalog]) -> dict:
+    """Answer overview/preparation doubts without modifying the recipe or phase."""
+    from src.retrieval.qdrant import search
+    recipe = draft(s)
+    sources = []
+    client = runtime.context.client
+    if client is not None and client.collection_exists(settings.CULINARY_COLLECTION):
+        hits = search(client, settings.CULINARY_COLLECTION, s['payload']['message'])
+        sources = [{'number': i, **{key: hit.payload[key] for key in
+                   ('key', 'title', 'text', 'source', 'credit', 'license')}}
+                   for i, hit in enumerate(hits, 1)]
+    answer = AgentTools().cooking_guidance({
+        'message': s['payload']['message'], 'phase': s['phase'],
+        'recipe': recipe.model_dump(exclude={'metadata'}), 'current_step': None,
+        'completed_steps': [], 'preferences': s['preferences'],
+        'recent_messages': s['conversation_history'][-settings.RECENT_MESSAGES:], 'sources': sources,
+    }, recovery=False)
+    message = answer['answer']
+    return show('text', message, {'sources': answer['sources']},
+                **({'pending_request': unanswered_question(message)} if not answer.get('answerable', True) else {}))
 
 
 def _route_reply(s: CustomState, review: AgentState, reply: _ReviewReply) -> dict:
@@ -305,7 +330,13 @@ def preview(s: CustomState, runtime: Runtime[RecipeCatalog]) -> dict:
     public = {
         "proposal_id": uuid4().hex,
         "operations": trial["modification_plan"],
-        "preview": get_recipe_summary(trial["draft_recipe"]),
+        "preview": {
+            **get_recipe_summary(trial["draft_recipe"]),
+            "instructions": [
+                {"step_id": step.step_id, "action": step.action}
+                for step in trial["draft_recipe"].instructions
+            ],
+        },
         "notes": notes,
         "consistency": {"status": "passed", "semantic_checks": checked},
     }
@@ -503,9 +534,11 @@ def finish(s: CustomState, runtime: Runtime[RecipeCatalog]) -> dict:
     if s["event"] == "select_recipe":
         return {"response": response}
     log = list(s["conversation_history"])
-    if s["event"] == "user_message":
-        log.append({"role": "user", "content": s["payload"]["message"]})
-    log.append({"role": "assistant", "content": response["message"]})
+    chat = s['event'] in {'user_message', 'question'}
+    if chat:
+        log.append({"role": "user", "content": s["payload"]["message"], 'kind': 'chat'})
+    log.append({"role": "assistant", "content": response["message"],
+                'kind': 'chat' if chat else 'workflow', 'sources': response['data'].get('sources', [])})
     return {"conversation_history": log, "response": response}
 
 
@@ -514,6 +547,7 @@ def build_customization_graph() -> CompiledStateGraph:
     g = StateGraph(CustomState, context_schema=RecipeCatalog)
     nodes = {
         "interpret": interpret,
+        "question": answer_question,
         "constraints": constraints,
         "assess": assess,
         "alternatives": alternatives,
@@ -526,7 +560,7 @@ def build_customization_graph() -> CompiledStateGraph:
     g.add_edge(START, "interpret")
     for name in ("interpret", "constraints", "assess"):
         g.add_conditional_edges(name, lambda s: s["branch"])
-    for name in ("alternatives", "preview", "control"):
+    for name in ("alternatives", "preview", "control", "question"):
         g.add_edge(name, "finish")
     g.add_edge("finish", END)
     return g.compile(checkpointer=False)
@@ -544,8 +578,9 @@ def customize(s: CookMateState, event: str, *, catalog: RecipeCatalog, **payload
                 "confirm_serving_baseline",
                 "confirm_checklist",
                 "back_to_review",
-                "user_message",
+                "cancel",
                 "end_session",
+                "question",
             }
         ),
         "Outside customization.",

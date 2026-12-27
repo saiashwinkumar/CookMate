@@ -16,8 +16,26 @@ from src.tools.ingredients import (
     _name_index,
     get_affected_steps,
 )
-from src.tools.validation import AdaptationIssue, _validated_change
+from src.tools.validation import AdaptationIssue, ScalingReviewRequired, _validated_change
 from src.utils.text import _key, _numeric_text, _words
+
+
+def _scale_instruction_measures(text, recipe, factor):
+    """Scale explicit ingredient measures; leave times, temperatures and equipment sizes alone."""
+    index = _name_index(recipe)
+    number = r'(?:\d+ \d+/\d+|\d+/\d+|\d*[¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚]|\d+(?:\.\d+)?)'
+    pattern = re.compile(rf'({number}(?:\s*(?:to|[-–])\s*{number})?)\s*(cups?|tablespoons?|teaspoons?|tbsp|tsp|grams?|kilograms?|kg|g|milliliters?|ml|liters?|l)\b', re.I)
+    original = text
+    def replace(match):
+        following = re.split(r'[.;,]', original[match.end():match.end()+90])[0]
+        if re.match(r'\s*(?:capacity|bowl|pot|pan|jar|container|vessel|mould|mold)\b', following, re.I):
+            return match.group(0)
+        positions = _mentions(index, following)
+        if not positions or any(recipe.ingredients[pos].scaling != 'linear' for pos in positions):
+            return match.group(0)
+        amount = _parse_amount(re.sub(r'\s+to\s+', '–', match.group(1)))
+        return _format_amount(amount, factor) + ' ' + match.group(2) if amount else match.group(0)
+    return pattern.sub(replace, original)
 
 
 def scale_servings(recipe: StructuredRecipe, target_servings: int | str) -> StructuredRecipe:
@@ -29,10 +47,19 @@ def scale_servings(recipe: StructuredRecipe, target_servings: int | str) -> Stru
     if target != start:
         changed.recipe.servings = str(target)
         factor = Fraction(target, start)
+        damped = [item.name for item in changed.ingredients if item.scaling == 'damped']
+        if damped:
+            raise ScalingReviewRequired('This source uses special scaling for ' + ', '.join(damped[:3]) +
+                             '. Its scaling formula is not supplied. Use the original ' + str(start) +
+                             ' servings to cook with the source quantities.')
         for item in changed.ingredients:
+            if item.scaling == 'fixed':
+                continue
             parsed = _parse_amount(item.quantity)
             if parsed:
                 item.quantity = _format_amount(parsed, factor)
+        for step in changed.instructions:
+            step.action = _scale_instruction_measures(step.action, recipe, factor)
     return _validated_change(changed)
 
 

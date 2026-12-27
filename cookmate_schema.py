@@ -39,6 +39,10 @@ class RecipeIngredient(RecipeSchemaModel):
     )
     unit: str | None = Field(description="Copy the complete measurement label here, separately from the amount. Null if absent.")
     preparation_state: str | None = Field(description="For example, chopped, peeled, or par-boiled.")
+    scaling: Literal["linear", "fixed", "damped"] = Field(
+        default="linear", exclude_if=lambda value: value == "linear",
+        description="Source scaling rule. Damped requires explicit review before changing yield.",
+    )
     optionality: bool | None = Field(
         description="True if optional, false if clearly required, null if unspecified."
     )

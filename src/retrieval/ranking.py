@@ -59,3 +59,28 @@ def rerank_candidates(candidates: list[dict], vectors: Mapping) -> list:
         chosen.append(best)
         del scores[best]
     return chosen
+
+
+def random_diverse_ids(ids, vectors, k=4, threshold=0.80, seed=None):
+    """Sample bounded candidate groups; return k distinct records when available."""
+    rng = np.random.default_rng(seed)
+    ids = list(dict.fromkeys(ids))
+    count = min(k, len(ids))
+    if count < 1:
+        return [], None
+    unit = np.asarray([vectors[rid] for rid in ids], dtype=float)
+    norms = np.linalg.norm(unit, axis=1, keepdims=True)
+    if not np.isfinite(unit).all() or (norms == 0).any():
+        raise ValueError('Invalid recipe embedding.')
+    unit /= norms
+    groups = np.asarray([rng.choice(len(ids), count, replace=False) for _ in range(1024)])
+    scores = np.full(len(groups), -1.)
+    for a, b in combinations(range(count), 2):
+        similarity = np.einsum('ij,ij->i', unit[groups[:, a]], unit[groups[:, b]])
+        scores = np.maximum(scores, similarity)
+    valid = np.flatnonzero(scores < threshold)
+    pool = valid if valid.size else np.flatnonzero(scores <= scores.min() + 1e-9)
+    best = scores[pool].min()
+    pool = pool[scores[pool] <= best + settings.DIVERSITY_TOLERANCE]
+    pick = rng.choice(pool)
+    return [ids[index] for index in groups[pick]], float(scores[pick])

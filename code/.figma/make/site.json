@@ -1,0 +1,10 @@
+{
+  "description": "Discover and customize recipes, then cook with step-by-step guidance and real-time help tailored to your tastes, ingredients, and kitchen.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

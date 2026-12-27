@@ -65,11 +65,6 @@ class ServingBaseline(RecipeRef):
     servings: Count
 
 
-class UnitChange(Payload):
-    ingredient_id: ID
-    to_unit: Literal["g", "kg", "mL", "L", "tsp", "tbsp", "cup"]
-
-
 class StepRef(Payload):
     step_id: ID
 
@@ -104,15 +99,15 @@ RULES = {
     "browse_recipes": (Payload, {DISCOVERY}, None),
     "search_recipes": (Search, {DISCOVERY}, None),
     "select_recipe": (SelectRecipe, {DISCOVERY, REVIEW}, REVIEW),
-    "back_to_home": (Payload, PREP, DISCOVERY),
-    "user_message": (Message, LIVE, None),
+    "back_to_home": (Payload, {REVIEW}, DISCOVERY),
+    "user_message": (Message, {DISCOVERY, REVIEW, COOK}, None),
     "cancel": (Payload, LIVE, None),
     "undo": (Payload, {REVIEW}, None),
     "redo": (Payload, {REVIEW}, None),
-    "missing_ingredients": (Payload, {REVIEW, FINAL}, INGREDIENTS),
+    "missing_ingredients": (Payload, {REVIEW}, INGREDIENTS),
     "clear_constraints": (Payload, {REVIEW}, None),
     "submit_ingredients": (Missing, {INGREDIENTS}, REVIEW),
-    "insufficient_time": (Payload, {REVIEW, FINAL}, TIME),
+    "insufficient_time": (Payload, {REVIEW}, TIME),
     "submit_time": (TimeBudget, {TIME}, REVIEW),
     "accept_proposal": (Proposal, {REVIEW, COOK}, None),
     "reject_proposal": (Proposal, {REVIEW, COOK}, None),
@@ -120,19 +115,18 @@ RULES = {
     "accept_recipe": (Payload, {REVIEW}, SERVINGS),
     "confirm_serving_baseline": (ServingBaseline, {SERVINGS}, None),
     "set_servings": (Servings, {SERVINGS, FINAL}, FINAL),
-    "convert_unit": (UnitChange, {FINAL}, None),
     "confirm_checklist": (RecipeRef, {FINAL}, None),
     "start_cooking": (RecipeRef, {FINAL}, COOK),
     "start_step": (StepRef, {COOK}, None),
     "complete_step": (StepRef, {COOK}, None),
     "previous_step": (Payload, {COOK}, None),
     "return_to_active": (Payload, {COOK}, None),
-    "show_instructions": (Payload, {FINAL, COOK}, None),
+    "show_instructions": (Payload, {COOK}, None),
     "start_timer": (TimerRequest, {COOK}, None),
     "check_timers": (Payload, {COOK}, None),
     "pause_cooking": (Payload, {COOK}, None),
     "resume_cooking": (Payload, {COOK}, None),
-    "question": (Message, {COOK}, None),
+    "question": (Message, PREP | {COOK}, None),
     "problem": (Message, {COOK}, None),
     "finish_cooking": (Payload, {COOK}, DONE),
     "submit_feedback": (Feedback, {DONE}, None),

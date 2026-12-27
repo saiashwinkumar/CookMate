@@ -23,6 +23,7 @@ SessionPhase = Literal[
 
 class CookMateState(TypedDict):
     session_id: str
+    recommendation_seed: str | None
     phase: SessionPhase
     preferences: dict
     recommendation_query: str
@@ -90,6 +91,7 @@ class CookingState(CookMateState, total=False):
 def initialise_cookmate_state(session_id: str | None = None) -> CookMateState:
     return CookMateState(
         session_id=session_id or str(uuid4()),
+        recommendation_seed=None,
         phase="discovery",
         preferences={},
         recommendation_query="",

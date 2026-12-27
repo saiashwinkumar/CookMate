@@ -28,7 +28,9 @@ from src.schemas.state import (
 from src.workflows.customization import customize
 from src.workflows.discovery import discover
 from src.workflows.events import CookingContext, EventError, cook, validate_event
-from src.workflows.state import render_response
+from src.workflows.state import render_response, unanswered_question
+from src.tools.validation import ScalingReviewRequired
+from src.ingestion.guided import RecipePreparationError
 
 
 def build_session_graph(
@@ -51,8 +53,12 @@ def build_session_graph(
         if not isinstance(request, dict):
             request = {}
         try:
+            if catalog.exclusive and current.get('recipe_history') and current['recipe_history']['recipe_id'] not in catalog.recipes:
+                raise EventError('Recipe catalog changed. Start a new session from Discover.')
             event = UserEvent.model_validate(request)
             name, payload = event.event, event.payload
+            if name in {'user_message', 'question', 'problem'} and (current.get('pending_request') or {}).get('kind') == 'unanswered_question':
+                current = {**current, 'pending_request': None}
             if name == "end_session":
                 validate_event(current, request)
                 result = {
@@ -91,7 +97,7 @@ def build_session_graph(
                 result = customize(current, name, catalog=catalog, **payload)
         except (ValueError, ConnectionError, httpx.HTTPError, ollama.ResponseError) as exc:
             logging.getLogger(__name__).debug("CookMate event failed", exc_info=exc)
-            if isinstance(exc, EventError):
+            if isinstance(exc, (EventError, ScalingReviewRequired, RecipePreparationError)):
                 message = str(exc)
             elif isinstance(exc, ValueError):
                 message = "I couldn’t process that request. Try rephrasing it or choose an available action."
@@ -105,6 +111,20 @@ def build_session_graph(
                 "tool_results": [],
                 "response": {"type": "error", "message": message},
             }
+            if request.get('event') in {'user_message', 'question', 'problem'} and current['phase'] != DISCOVERY:
+                message = (
+                    'I don’t have a reliable answer to that yet. Try asking about one ingredient or step, '
+                    'or cancel this request to continue.' if isinstance(exc, ValueError) else
+                    'I can’t reach cooking help right now. You can retry your question or cancel this request to continue.'
+                )
+                log = [*current['conversation_history'],
+                       {'role': 'user', 'content': request['payload']['message'], 'kind': 'chat'},
+                       {'role': 'assistant', 'content': message, 'kind': 'chat'}]
+                result.update(response={'type': 'text', 'message': message},
+                              pending_request=current.get('pending_request') or unanswered_question(message),
+                              conversation_history=log)
+                if current.get('cooking_session'):
+                    result['cooking_session'] = {**current['cooking_session'], 'conversation_history': log}
             result["response"] = render_response(result, catalog)
         # Repeated requests still need a fresh output even when the screen is identical.
         return {
@@ -130,7 +150,7 @@ def open_session_graph(
         yield build_session_graph(catalog, checkpointer=saver)
 
 
-def initialise_session(graph: CompiledStateGraph, session_id: str | None = None) -> RunnableConfig:
+def initialise_session(graph: CompiledStateGraph, session_id: str | None = None, *, recommendation_seed: str | None = None) -> RunnableConfig:
     """Create a thread on the home screen or reopen one without replaying its last event."""
     if session_id is None:
         session_id = uuid4().hex
@@ -138,6 +158,9 @@ def initialise_session(graph: CompiledStateGraph, session_id: str | None = None)
         raise ValueError("Provide a non-empty session ID.")
     config: RunnableConfig = {"configurable": {"thread_id": session_id}}
     if not graph.get_state(config).values:
+        if recommendation_seed is not None:
+            graph.update_state(config, {**initialise_cookmate_state(session_id),
+                                        'recommendation_seed': recommendation_seed}, as_node='handle_event')
         invoke_event(graph, config, "load_home")
     return config
 

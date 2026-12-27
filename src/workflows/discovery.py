@@ -1,6 +1,7 @@
 """LangGraph discovery, including homepage, search, browse and recipe selection."""
 
 import logging
+from hashlib import sha256
 from collections.abc import Iterable
 from functools import cache
 
@@ -13,7 +14,7 @@ from src.config import settings
 from src.ingestion.enrichment import enrich_recipe
 from src.retrieval.catalog import RecipeCatalog
 from src.retrieval.qdrant import search_recipes
-from src.retrieval.ranking import diverse_ids, rerank_candidates
+from src.retrieval.ranking import diverse_ids, random_diverse_ids, rerank_candidates
 from src.schemas.review import initialise_agent_state
 from src.schemas.search import RecipeSearchCriteria
 from src.schemas.state import CookMateState, DiscoveryState
@@ -26,6 +27,8 @@ logger = logging.getLogger(__name__)
 
 
 def cards(ids: Iterable[int | str], catalog: RecipeCatalog) -> list[dict]:
+    if catalog.listings:
+        return [catalog.listings[rid].card for rid in ids]
     return [{"recipe_id": rid, **get_recipe_summary(catalog.recipes[rid])} for rid in ids]
 
 
@@ -43,13 +46,15 @@ def card_response(ids: Iterable[int | str], catalog: RecipeCatalog) -> dict:
 
 def home_recommendations_node(s: DiscoveryState, runtime: Runtime[RecipeCatalog]) -> dict:
     catalog = runtime.context
-    ids, _ = diverse_ids(catalog.recipes, catalog.vectors)
+    seed = int.from_bytes(sha256((s.get('recommendation_seed') or s['session_id']).encode()).digest()[:8], 'big')
+    ids, _ = (random_diverse_ids(sorted(catalog.listings, key=str), catalog.discovery_vectors, seed=seed) if catalog.listings
+              else diverse_ids(sorted(catalog.recipes, key=str), catalog.vectors, seed=seed))
     return {"selected_ids": ids, "recommendation_query": ""}
 
 
 def browse_catalog_node(s: DiscoveryState, runtime: Runtime[RecipeCatalog]) -> dict:
     return {
-        **card_response(runtime.context.recipes, runtime.context),
+        **card_response(runtime.context.listings or runtime.context.recipes, runtime.context),
         "recommendation_query": "",
     }
 
@@ -68,11 +73,26 @@ def parse_search_node(s: DiscoveryState) -> dict:
 def retrieve_candidates_node(s: DiscoveryState, runtime: Runtime[RecipeCatalog]) -> dict:
     catalog = runtime.context
     criteria = RecipeSearchCriteria.model_validate(s["search_criteria"])
-    ids = [rid for rid in catalog.recipes if catalog.eligible(rid, criteria)]
+    ids = [rid for rid in catalog.listings or catalog.recipes if catalog.eligible(rid, criteria)]
     if not ids:
         return {"candidate_recipes": []}
     if catalog.client is None:
         raise ValueError("Recipe search requires an open Qdrant client.")
+    if catalog.listings:
+        from qdrant_client import models
+        from src.retrieval.embeddings import embed_query
+        from src.retrieval.qdrant import instructed_query
+        by_point = {catalog.listings[rid].point_id: rid for rid in ids}
+        hits = catalog.client.query_points(
+            collection_name=catalog.recipe_collection or settings.RAG_RECIPE_COLLECTION,
+            query=embed_query(instructed_query(catalog.recipe_collection or settings.RAG_RECIPE_COLLECTION, criteria.semantic_query)),
+            query_filter=models.Filter(must=[models.HasIdCondition(has_id=list(by_point))]),
+            limit=len(ids) if catalog.exclusive else settings.SEARCH_CANDIDATE_LIMIT, with_payload=False,
+        ).points
+        if catalog.exclusive:
+            from src.retrieval.india import hybrid_candidates
+            return {'candidate_recipes': hybrid_candidates(hits, criteria.semantic_query, catalog)}
+        return {'candidate_recipes': [{'id': by_point[hit.id], 'score': hit.score} for hit in hits]}
     hits = search_recipes(
         catalog.client,
         criteria.semantic_query,
@@ -84,14 +104,13 @@ def retrieve_candidates_node(s: DiscoveryState, runtime: Runtime[RecipeCatalog])
 
 
 def rerank_candidates_node(s: DiscoveryState, runtime: Runtime[RecipeCatalog]) -> dict:
-    return {"selected_ids": rerank_candidates(s["candidate_recipes"], runtime.context.vectors)}
+    return {"selected_ids": rerank_candidates(s["candidate_recipes"], runtime.context.discovery_vectors or runtime.context.vectors)}
 
 
 def select_recipe_node(state: CookMateState, runtime: Runtime[RecipeCatalog]) -> dict:
     recipe_id = state["payload"]["recipe_id"]
-    if recipe_id not in runtime.context.recipes:
-        raise ValueError("Recipe not found.")
-    recipe = runtime.context.recipes[recipe_id]
+    from src.ingestion.guided import prepare_recipe
+    recipe = prepare_recipe(runtime.context, recipe_id)
     review = initialise_agent_state()
     review["session_id"] = state["session_id"]
     begin_recipe_review(review, recipe, recipe_id=recipe_id)

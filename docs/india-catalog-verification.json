@@ -1,0 +1,365 @@
+{
+  "ready": 200,
+  "sources": {
+    "Dassana": 100,
+    "Swasthi": 100
+  },
+  "collections": {
+    "wikibooks_recipes_v1": 162,
+    "cookmate_recipes_pilot_v1": 663,
+    "cookmate_knowledge_pilot_v1": 464,
+    "cookmate_india_catalog_v1": 200
+  },
+  "retrieval": {
+    "questions": 30,
+    "top1": 28,
+    "top3": 30,
+    "cases": [
+      {
+        "question": "paneer butter masala",
+        "split": "development",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Paneer Butter Masala Recipe",
+          "Paneer Bhurji Recipe",
+          "Palak Paneer Recipe"
+        ]
+      },
+      {
+        "question": "aloo bonda",
+        "split": "development",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Aloo Bonda Recipe",
+          "Achari Aloo",
+          "Aloo Paratha Recipe (Stuffed Potato Paratha)"
+        ]
+      },
+      {
+        "question": "a South Indian chickpea curry with coconut",
+        "split": "development",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Kadala Curry Recipe",
+          "Kerala Egg Curry with Coconut Milk",
+          "Dal Chutney | Chana Dal Chutney"
+        ]
+      },
+      {
+        "question": "spinach and cottage cheese",
+        "split": "development",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Palak Paneer Recipe",
+          "Keerai Kootu (Spinach Kootu)",
+          "Chana Saag Recipe (Chana Palak)"
+        ]
+      },
+      {
+        "question": "lemon rice with peanuts",
+        "split": "development",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Lemon Rice Recipe (Chitranna)",
+          "Puliyogare Recipe | Tamarind Rice Recipe",
+          "Bhel Puri Recipe (Street Style)"
+        ]
+      },
+      {
+        "question": "carrot halwa",
+        "split": "development",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Gajar Ka Halwa (Traditional Carrot Halwa Recipe)",
+          "Wheat Halwa | Atta Halwa",
+          "Carrot Chutney (South Indian Style)"
+        ]
+      },
+      {
+        "question": "garlic rasam",
+        "split": "development",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Garlic Rasam (Poondu Rasam)",
+          "Rasam Recipe | South Indian Hotel Style",
+          "Pineapple Rasam Recipe"
+        ]
+      },
+      {
+        "question": "tamarind chutney",
+        "split": "development",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Tamarind Chutney Recipe (Sweet Imli Chutney)",
+          "Allam Pachadi (Ginger Chutney) | Easy Andhra Recipe",
+          "Onion Chutney Recipe"
+        ]
+      },
+      {
+        "question": "potato stuffed paratha",
+        "split": "development",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Aloo Paratha Recipe (Stuffed Potato Paratha)",
+          "Aloo Gobi Paratha",
+          "Mooli Paratha Recipe (Stuffed Radish Paratha)"
+        ]
+      },
+      {
+        "question": "egg biryani",
+        "split": "development",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Egg biryani",
+          "Hyderabadi Biryani",
+          "Kerala Egg Curry with Coconut Milk"
+        ]
+      },
+      {
+        "question": "smoky mashed eggplant with tomato and onion",
+        "split": "development",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Baingan Bharta Recipe (Eggplant Bharta)",
+          "Tomato Chutney (Restaurant Style Recipe)",
+          "Egg Roast (Spicy Roasted Eggs)"
+        ]
+      },
+      {
+        "question": "kidney bean curry",
+        "split": "development",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Rajma Recipe (Rajma Masala)",
+          "Green Moong Dal (Mung Bean Curry)",
+          "Rajma Pulao (Kidney Beans Pilaf)"
+        ]
+      },
+      {
+        "question": "steamed fermented rice and lentil cakes",
+        "split": "development",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Idli Recipe (Idli Batter Recipe with Pro Tips)",
+          "Kanchipuram Idli",
+          "Thatte Idli (Bangalore Style Plate Idli)"
+        ]
+      },
+      {
+        "question": "yogurt rice with mustard seeds",
+        "split": "development",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Curd Rice Recipe",
+          "Lemon Rice Recipe (Chitranna)",
+          "Hyderabadi Biryani"
+        ]
+      },
+      {
+        "question": "yellow cucumber lentils",
+        "split": "development",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Dosakaya Pappu",
+          "Moong Dal Recipe",
+          "Udupi Sambar Recipe"
+        ]
+      },
+      {
+        "question": "crispy tapioca pearl fritters",
+        "split": "development",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Sabudana Vada Recipe (with Air-fryer option)",
+          "Kanda Bhaji | Onion Bhaji",
+          "Masala Vada | Chana Dal Vada"
+        ]
+      },
+      {
+        "question": "scrambled paneer",
+        "split": "development",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Paneer Bhurji Recipe",
+          "Paneer Tikka Recipe (Restaurant Style)",
+          "Paneer Paratha Recipe (Punjabi Style)"
+        ]
+      },
+      {
+        "question": "jackfruit biryani",
+        "split": "development",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Kathal Biryani | Jackfruit Biryani",
+          "Hyderabadi Biryani",
+          "Egg biryani"
+        ]
+      },
+      {
+        "question": "creamy black lentils with butter",
+        "split": "development",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Dal Makhani Recipe (Authentic Punjabi Style)",
+          "Kali Dal | Punjabi Black Dal (Maa ki Dal)",
+          "Paneer Butter Masala Recipe"
+        ]
+      },
+      {
+        "question": "moong dal dessert with coconut milk and jaggery",
+        "split": "development",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Paruppu Payasam | Moong Dal Payasam",
+          "Moong Dal Halwa Recipe",
+          "Kachori Recipe (Khasta Kachori With Moong Dal)"
+        ]
+      },
+      {
+        "question": "cauliflower and potatoes for roti",
+        "split": "fresh",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Aloo Gobi Recipe (Cauliflower Potato Curry)",
+          "Aloo Gobi Paratha",
+          "Akki Roti"
+        ]
+      },
+      {
+        "question": "breakfast using vermicelli",
+        "split": "fresh",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Semiya Upma Recipe (Vermicelli Upma)",
+          "Bread Upma for Breakfast",
+          "Upma Recipe (Rava Upma)"
+        ]
+      },
+      {
+        "question": "a roti made of finger millet",
+        "split": "fresh",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Ragi Roti Recipe (Ragi Rotti)",
+          "Ragi Dosa Recipe",
+          "Akki Roti"
+        ]
+      },
+      {
+        "question": "basmati flavoured with cumin",
+        "split": "fresh",
+        "top1": false,
+        "top3": true,
+        "returned_titles": [
+          "Coconut Milk Rice (South Indian Style)",
+          "Jeera Rice Recipe",
+          "Capsicum Rice Recipe (Indian Bell Pepper Rice)"
+        ]
+      },
+      {
+        "question": "keerai kootu",
+        "split": "fresh",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Keerai Kootu (Spinach Kootu)",
+          "Cabbage Kootu Recipe",
+          "Akki Roti"
+        ]
+      },
+      {
+        "question": "vada soaked in curd",
+        "split": "fresh",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Dahi Vada Recipe (Dahi Bhalla)",
+          "Sabudana Vada Recipe (with Air-fryer option)",
+          "Masala Vada | Chana Dal Vada"
+        ]
+      },
+      {
+        "question": "groundnut chutney for dosa",
+        "split": "fresh",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Peanut Chutney Recipe (Groundnut Chutney)",
+          "Davangere Benne Dosa",
+          "Dal Chutney | Chana Dal Chutney"
+        ]
+      },
+      {
+        "question": "milk balls soaked in sugar syrup",
+        "split": "fresh",
+        "top1": false,
+        "top3": true,
+        "returned_titles": [
+          "Rasgulla recipe",
+          "Gulab Jamun Recipe",
+          "Jalebi Recipe (Crispy and Juicy)"
+        ]
+      },
+      {
+        "question": "paratha with a radish filling",
+        "split": "fresh",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Mooli Paratha Recipe (Stuffed Radish Paratha)",
+          "Paneer Paratha Recipe (Punjabi Style)",
+          "Methi Paratha Recipe (Methi ke Parathe)"
+        ]
+      },
+      {
+        "question": "chutney made from carrots",
+        "split": "fresh",
+        "top1": true,
+        "top3": true,
+        "returned_titles": [
+          "Carrot Chutney (South Indian Style)",
+          "Brinjal Chutney",
+          "Tomato Chutney (Restaurant Style Recipe)"
+        ]
+      }
+    ]
+  },
+  "culinary_knowledge": [
+    {
+      "title": "Tempering / Overview",
+      "score": 0.5235174955272519
+    },
+    {
+      "title": "Tempering / Indian Usage",
+      "score": 0.5179745698642197
+    },
+    {
+      "title": "Deep Fat Frying / Tips",
+      "score": 0.5165700499828434
+    }
+  ],
+  "guided_session_starts": 200
+}

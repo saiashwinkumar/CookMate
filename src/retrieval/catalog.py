@@ -3,6 +3,7 @@
 import json
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 from qdrant_client import QdrantClient
@@ -26,6 +27,21 @@ class RecipeCatalog:
     reviewed_swaps: dict[tuple[int | str, str, str], str] = field(default_factory=dict)
     client: QdrantClient | None = None
 
+    listings: dict = field(default_factory=dict)
+    discovery_vectors: dict = field(default_factory=dict)
+    guided_cache: Path | None = None
+    recipe_collection: str | None = None
+    catalog_id: str | None = None
+    exclusive: bool = False
+
+    def discovery_cards(self):
+        if self.listings:
+            return {rid: row.card for rid, row in self.listings.items()}
+        from src.tools.summary import get_recipe_summary
+        return {rid: {**get_recipe_summary(recipe), 'recipe_id': rid,
+                      'description': recipe.recipe.description, 'cuisine': recipe.recipe.cuisine,
+                      'cookable': True} for rid, recipe in self.recipes.items()}
+
     def fits_time(self, recipe_id: int | str, minutes: int | None) -> bool:
         total = self.verified.get(recipe_id, {}).get("total_minutes")
         return minutes is None or (total is not None and total <= minutes)
@@ -33,6 +49,8 @@ class RecipeCatalog:
     def eligible(self, recipe_id: int | str, criteria: RecipeSearchCriteria) -> bool:
         """Require explicit evidence for dietary, time and exclusion filters."""
         meta = self.verified.get(recipe_id, {})
+        difficulty = (self.listings[recipe_id].card['difficulty'] if self.listings
+                      else self.recipes[recipe_id].recipe.difficulty)
 
         def labels(values):
             return {value.casefold() for value in values}
@@ -43,7 +61,7 @@ class RecipeCatalog:
             and labels(criteria.excluded_ingredients) <= labels(meta.get("free_from", []))
             and (
                 not criteria.difficulty
-                or (self.recipes[recipe_id].recipe.difficulty or "").lower() == criteria.difficulty
+                or (difficulty or "").lower() == criteria.difficulty
             )
         )
 
@@ -89,7 +107,7 @@ def build_catalog(
     )
 
 
-def load_catalog(client: QdrantClient, *, verified: dict | None = None) -> RecipeCatalog:
+def load_legacy_catalog(client: QdrantClient, *, verified: dict | None = None, include_references=False) -> RecipeCatalog:
     """Recreate the notebook catalog from saved documents, extractions and indexed vectors."""
     documents = json.loads(settings.PROCESSED_RECIPES_PATH.read_text(encoding="utf-8"))
     chunks = prepare_chunks(documents)
@@ -104,7 +122,7 @@ def load_catalog(client: QdrantClient, *, verified: dict | None = None) -> Recip
     if missing:
         raise ValueError(f"Missing indexed vectors for page IDs {missing}.")
     recipes, generated = load_structured_recipes()
-    return build_catalog(
+    catalog = build_catalog(
         chunks,
         [vectors[c["id"]] for c in chunks],
         recipes,
@@ -112,6 +130,21 @@ def load_catalog(client: QdrantClient, *, verified: dict | None = None) -> Recip
         verified=verified,
         client=client,
     )
+
+    if include_references:
+        catalog.guided_cache = settings.GUIDED_RECIPE_CACHE
+        from src.retrieval.listings import load_listings
+        if client.collection_exists((catalog.recipe_collection or settings.RAG_RECIPE_COLLECTION)):
+            load_listings(client, catalog)
+    return catalog
+
+
+def load_catalog(client: QdrantClient, *, verified=None, include_references=False):
+    """The application never falls back to previous recipe datasets."""
+    if settings.ACTIVE_RECIPE_CATALOG != 'india_200':
+        raise ValueError('Unsupported active recipe catalog.')
+    from src.retrieval.india import load_india_catalog
+    return load_india_catalog(client)
 
 
 def _adaptation_terms(text: str) -> set[str]:
@@ -300,12 +333,12 @@ def adaptation_evidence(
         return evidence
     query = f"{title}. {question[:300]}. {focus[:180]}. {method[:140]}. {' '.join(actions)[:260]}"
     collections = {
-        "both": [settings.CULINARY_COLLECTION, settings.RAG_RECIPE_COLLECTION],
+        "both": [settings.CULINARY_COLLECTION, (catalog.recipe_collection or settings.RAG_RECIPE_COLLECTION)],
         "culinary": [settings.CULINARY_COLLECTION],
-        "recipes": [settings.RAG_RECIPE_COLLECTION],
+        "recipes": [(catalog.recipe_collection or settings.RAG_RECIPE_COLLECTION)],
     }
     for collection in collections[objective.lookup]:
-        comparable = collection == settings.RAG_RECIPE_COLLECTION
+        comparable = collection == (catalog.recipe_collection or settings.RAG_RECIPE_COLLECTION)
         try:
             hits = search(catalog.client, collection, query, k=settings.RETRIEVAL_TOP_K)
         except (

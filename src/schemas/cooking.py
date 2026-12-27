@@ -42,12 +42,14 @@ class CookingIntent(RecipeSchemaModel):
 
     intent: Literal[AdviceIntent, ChangeIntent, "question", "problem", "recovery", "clarify"]
     answer: str | None = None
+    answerable: bool = True
     needs_retrieval: bool = False
     estimate: StartingAmount | None = None
 
 
 class CookingAnswer(RecipeSchemaModel):
     answer: str
+    answerable: bool = True
     source_numbers: list[int]
     estimate: StartingAmount | None = None
 

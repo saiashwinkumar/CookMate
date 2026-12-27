@@ -9,7 +9,7 @@ from src.schemas.modifications import ModificationPlan, SubstituteIngredient
 from src.schemas.review import AgentDecision
 from src.tools.edits import _substitution_notes, compare_recipes
 from src.tools.registry import _registered_tool, _tool_arguments, validate_plan
-from src.tools.validation import validate_modified_recipe
+from src.tools.validation import ScalingReviewRequired, validate_modified_recipe
 
 
 class RecipeHistory:
@@ -170,6 +170,8 @@ class RecipeHistory:
                 before = candidate
         except (ValueError, TypeError, RuntimeError) as exc:
             self._log("rejected", operation=operation, error=str(exc))
+            if isinstance(exc, ScalingReviewRequired):
+                raise
             raise ValueError(str(exc)) from exc
 
         draft = self._commit(staged) if staged else self.draft_recipe

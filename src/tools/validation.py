@@ -11,6 +11,10 @@ from src.tools.ingredients import _ingredient, _name_index, _step_mentions
 from src.utils.text import _key, _numeric_text
 
 
+class ScalingReviewRequired(ValueError):
+    """A source-specific scaling rule has no supplied conversion formula."""
+
+
 class AdaptationIssue(ValueError):
     """Classify a failed adaptation without exposing internal diagnostics to the cook."""
 

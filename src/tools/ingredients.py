@@ -149,3 +149,21 @@ def get_affected_steps(recipe: StructuredRecipe, ingredient: str | int | RecipeI
             if c.step_id is None and pos in _mentions(index, c.completion_indicator)
         ],
     }
+
+
+def ingredient_groups(recipe, reviewed_swaps=None):
+    """Group source-declared options; never infer a culinary substitution in React."""
+    groups = {name: [] for name in ('essential', 'substitutable', 'optional')}
+    for item in recipe.ingredients:
+        text = ' '.join(filter(None, (item.name, item.preparation_state)))
+        options = []
+        for match in re.finditer(r'\bor\b\s+(?:replace with\s+)?([^(),;]+)', text, re.I):
+            option = match.group(1).strip(' -–')
+            if not option or re.match(r'^(?:as\b|add\b|if\b|to\b|for\b|more\b|less\b|blend\b|grind\b|fresh\b|frozen\b|chopped\b|sliced\b|pureed\b|optional\b)', option, re.I):
+                continue
+            options.append('Source option: ' + option + '. Follow the source quantities and method.')
+        options.extend(f'Approved alternative: {replacement}. {note}' for (name, replacement), note in (reviewed_swaps or {}).items()
+                       if name == item.name.casefold())
+        category = 'optional' if item.optionality is True else 'substitutable' if options else 'essential'
+        groups[category].append({'ingredient_id': item.ingredient_id, 'remarks': list(dict.fromkeys(options))})
+    return groups

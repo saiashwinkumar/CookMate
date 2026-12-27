@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from src.config import settings
 from src.llm import openai_provider, ollama_provider
 from src.llm.base import GenerationError, Provider, ProviderError
+from src.utils.request_log import context, record_generation
 
 logger = logging.getLogger("cookmate.llm")
 PROVIDERS: dict[str, Provider] = {
@@ -64,6 +65,9 @@ def chat(
                 output_tokens=None,
                 estimated_cost_usd=None,
             )
+            diag.update({key: value for key, value in (context.get() or {}).items()
+                         if key in {"request_id", "session_id", "event"}})
+            record_generation(diag)
             try:
                 result = PROVIDERS[provider](
                     actual_model, messages, format, params, settings.LLM_TIMEOUT
@@ -96,6 +100,7 @@ def chat(
                 output_tokens=result.output_tokens,
                 latency_seconds=time.perf_counter() - start,
             )
+            record_generation(diag)
             logger.info(json.dumps(diag))
             return {"message": {"content": result.text}, "model": result.model, "diagnostics": diag}
 
