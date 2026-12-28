@@ -131,7 +131,10 @@ def test_faq_similarity_prefers_the_active_step_and_keeps_earlier_context(tmp_pa
     with patch('src.retrieval.embeddings.embed', side_effect=AssertionError('Ranking must work offline')):
         assert step_questions(session, data)[0] == 'Why rinse the rice?'
         complete_step(session, session.current_step)
-        assert step_questions(session, data) == ['When is the onion ready?', 'Why rinse the rice?']
+        assert step_questions(session, data) == ['When is the onion ready?']
+        import src.tools.step_questions as questions
+        monkeypatch.setattr(questions, 'MIN_FAQ_SIMILARITY', 1.01)
+        assert questions.step_questions(session, data) == [questions.PREP_QUESTION, questions.CHECK_QUESTION]
 
 
 def test_beetroot_uses_full_article_words_and_all_process_photos(tmp_path, monkeypatch):

@@ -10,6 +10,8 @@ from src.tools.sessions import restore_cooking_session, cooking_tasks
 from src.tools.scheduling import _duration, cooking_schedule
 from src.tools.ingredients import ingredient_groups
 from src.tools.glossary import terms_in
+from src.tools.editorial import display_content
+from src.tools.recipe_faq import generated_faqs, public_faqs
 from src.tools.step_questions import publisher_faqs, step_questions
 from src.workflows.state import blocking_request, render_response
 
@@ -59,6 +61,7 @@ class SessionView(BaseModel):
     ingredient_groups: dict[str, list[dict]] = Field(default_factory=dict)
     conversation: list[Message]
     feedback: Feedback | None
+    recipe_faqs: list[dict] = Field(default_factory=list)
 
 
 def project(state, revision, catalog):
@@ -68,6 +71,7 @@ def project(state, revision, catalog):
         state["response"] = render_response(state, catalog)
     history = restore_history(state["recipe_history"]) if state["recipe_history"] else None
     recipe = history.draft_recipe if history else None
+    reviewed = generated_faqs(catalog, history.recipe_id, recipe) if history else []
     pending = state["pending_proposal"] or {}
     proposal = {key: pending[key] for key in (
         "proposal_id", "summary", "operations", "notes", "instruction", "alternatives",
@@ -91,7 +95,7 @@ def project(state, revision, catalog):
                        timers=[{**timer.model_dump(mode="json"), "remaining": timer.remaining(now)}
                                for timer in session.active_timers])
         if active_instruction:
-            cooking['suggested_questions'] = step_questions(session, publisher_faqs(catalog, history.recipe_id))
+            cooking['suggested_questions'] = step_questions(session, publisher_faqs(catalog, history.recipe_id), reviewed)
             from src.ingestion.step_context import step_assistance
             from src.ingestion.procedure import previous_method
             instruction_text = ' '.join([active_instruction.action, *active_instruction.monitoring_checks,
@@ -129,7 +133,7 @@ def project(state, revision, catalog):
         response.available_actions = list(dict.fromkeys([*response.available_actions, "load_home", "browse_recipes"]))
         if state["event"] == "browse_recipes":
             response.data["mode"] = "browse"
-    return SessionView(
+    view = SessionView(
         session_id=state["session_id"], revision=revision, phase=state["phase"],
         response=response, recommendations=cards, query=state["recommendation_query"],
         recipe_id=history.recipe_id if history else None, version=history.current_version if history else None,
@@ -140,7 +144,9 @@ def project(state, revision, catalog):
             {"recipe_id": history.recipe_id, "version": history.current_version}),
         pending_question=(request or {}).get("question"), pending_proposal=proposal or None,
         cooking=cooking, conversation=chat_messages(state['conversation_history']), feedback=state["feedback"],
+        recipe_faqs=public_faqs(reviewed),
         cooking_methods=[{'id': method.method_id, 'name': method.method_name} for method in methods
                          if method.method_id and method.method_name],
         ingredient_groups=ingredient_groups(recipe, {(name, replacement): note
             for (rid, name, replacement), note in catalog.reviewed_swaps.items() if rid == history.recipe_id}) if recipe else {})
+    return SessionView.model_validate(display_content(view.model_dump()))

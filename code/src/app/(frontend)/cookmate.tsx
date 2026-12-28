@@ -184,6 +184,21 @@ function SourceDetails({ sources }: { sources?: unknown[] }) {
   )
 }
 
+function FaqList({ entries }: { entries: { question: string; answer: string; inferred?: boolean; sources?: unknown[] }[] }) {
+  return (
+    <div className="divide-y divide-line">
+      {entries.map((faq) => (
+        <details key={faq.question} className="py-3">
+          <summary className="cursor-pointer font-bold">{faq.question}</summary>
+          {faq.inferred && <p className="mt-2 text-xs text-muted">Suggested approach</p>}
+          <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{faq.answer}</p>
+          <SourceDetails sources={faq.sources} />
+        </details>
+      ))}
+    </div>
+  )
+}
+
 function sessionView(session: Session): View {
   switch (session.phase) {
     case 'discovery':
@@ -539,6 +554,15 @@ export default function CookMate({ photos }: { photos: PhotoCandidate[] }) {
   const cooking = session?.cooking
   const data = session?.recipe
   const currentArticle = article?.recipe_id === session?.recipe_id ? article : null
+  const reviewedFaqs = session?.recipe_faqs ?? []
+  const publisherFaqs = currentArticle?.extras?.faqs ?? []
+  const overviewFaqs = [
+    ...reviewedFaqs,
+    ...publisherFaqs.filter((faq) => !reviewedFaqs.some((entry) => entry.question === faq.question))
+      .map((faq) => ({ ...faq, sources: faq.sources.map((source) => ({ title: source.heading, source: source.url })) })),
+  ]
+  const customizationQuestions = reviewedFaqs.filter((faq) => faq.display_phase === 'customization')
+  const completionFaqs = reviewedFaqs.filter((faq) => faq.display_phase === 'completion')
   const info = data?.recipe
   const actions = session?.response.available_actions ?? []
   const can = (event: string) => !busy && actions.includes(event)
@@ -1300,6 +1324,16 @@ export default function CookMate({ photos }: { photos: PhotoCandidate[] }) {
           >
             Cancel request
           </button>
+        </div>
+      )}
+      {(view === 'custom' || (view === 'detail' && phase === 'recipe_review')) && customizationQuestions.length > 0 && (
+        <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="Customization questions">
+          {customizationQuestions.map(({ question }) => (
+            <button key={question} type="button" className="rounded-full border border-line bg-transparent px-3 py-1 text-left text-xs text-pine"
+              disabled={!can('question')} onClick={() => void askCookMate(question)}>
+              {question}
+            </button>
+          ))}
         </div>
       )}
       {view === 'cook' && !!cooking?.suggested_questions?.length && (
@@ -2232,19 +2266,10 @@ export default function CookMate({ photos }: { photos: PhotoCandidate[] }) {
                     />
                   </section>
                 )}
-                {view === 'detail' && !!currentArticle?.extras?.faqs.length && (
+                {view === 'detail' && overviewFaqs.length > 0 && (
                   <section className={panel} aria-label="Recipe FAQs">
                     <h2 className="mb-3 font-display text-2xl font-bold">Recipe FAQs</h2>
-                    <div className="divide-y divide-line">
-                      {currentArticle.extras.faqs.map((faq) => (
-                        <details key={faq.question} className="py-3">
-                          <summary className="cursor-pointer font-bold">{faq.question}</summary>
-                          <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">
-                            {faq.answer}
-                          </p>
-                        </details>
-                      ))}
-                    </div>
+                    <FaqList entries={overviewFaqs} />
                   </section>
                 )}
                 {view === 'detail' && !!currentArticle?.extras?.alternative_dishes.length && (
@@ -2307,6 +2332,12 @@ export default function CookMate({ photos }: { photos: PhotoCandidate[] }) {
                 <div className="my-4 text-left">
                   <RecipeGuidance recipe={data} extras={currentArticle?.extras} prominent />
                 </div>
+                {completionFaqs.length > 0 && (
+                  <section className="my-5 text-left" aria-label="Storage and reheating questions">
+                    <h2 className="mb-2 font-display text-2xl font-bold">Storage and reheating questions</h2>
+                    <FaqList entries={completionFaqs} />
+                  </section>
+                )}
                 {!!currentArticle?.extras?.complementary_dishes.some((dish) =>
                   library?.recipes.some(
                     (recipe) =>

@@ -331,6 +331,11 @@ function isSession(v: unknown): v is Session {
     text(v.pending_question) &&
     nil(v.pending_proposal, proposal) &&
     array(v.conversation, message) &&
+    (v.recipe_faqs === undefined || (Array.isArray(v.recipe_faqs) && v.recipe_faqs.every(
+      (faq: unknown) => object(faq) && str(faq.question) && str(faq.answer) && str(faq.category) &&
+        ['overview', 'customization', 'cooking', 'completion'].includes(String(faq.display_phase)) &&
+        typeof faq.inferred === 'boolean' && Array.isArray(faq.sources),
+    ))) &&
     (v.ingredient_groups === undefined || ingredientGroups(v.ingredient_groups)) &&
     nil(v.feedback, feedback) &&
     (v.cooking_methods === undefined ||

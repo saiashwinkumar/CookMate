@@ -41,6 +41,7 @@ from src.tools.history import export_history, restore_history
 from src.tools.ingredients import _ingredient, get_affected_steps
 from src.tools.scheduling import cooking_schedule
 from src.tools.step_questions import CHECK_QUESTION, PREP_QUESTION, faq_reply, publisher_faqs
+from src.tools.recipe_faq import generated_faqs, generated_reply, reviewed_source, similar_faq
 from src.tools.validation import check_restrictions, unsafe_change
 from src.utils.clock import _now
 from src.workflows.state import (
@@ -370,10 +371,18 @@ def _cooking_event(s: CookingState, runtime: Runtime[CookingContext]) -> dict:
     if action in {"user_message", "question"}:
         message = event.payload["message"]
         catalog = runtime.context.catalog if runtime.context else None
+        entries = generated_faqs(catalog, session.recipe_id, session.recipe)
+        exact = generated_reply(entries, message)
+        if exact and not s['preferences']:
+            return {**update, 'session': session, 'route': 'save_turn',
+                    **_reply('text', exact['answer'], {'sources': exact['sources']})}
         if reply := faq_reply(publisher_faqs(catalog, session.recipe_id), message):
             answer, sources = reply
             return {**update, "session": session, "route": "save_turn",
                     **_reply("text", answer, {"sources": sources})}
+        if match := exact or similar_faq(entries, message):
+            return {**update, 'session': session, 'route': _COOKING_ROUTES['question'],
+                    'matched_faq': match, 'decision': {'intent': 'question'}}
         if message in {PREP_QUESTION, CHECK_QUESTION}:
             return {**update, "session": session, "route": _COOKING_ROUTES["question"],
                     "decision": {"intent": "question"}}
@@ -534,13 +543,19 @@ def _retrieve_knowledge(s: CookingState, runtime: Runtime[CookingContext]) -> di
     if s["payload"]["message"] in {PREP_QUESTION, CHECK_QUESTION}:
         return {"sources": []}
     db = runtime.context.client if runtime.context else None
+    catalog = runtime.context.catalog if runtime.context else None
+    session = s['session']
+    question = s['payload']['message']
+    stored = s.get('matched_faq')
+    if stored is None and s['event'] == 'question':
+        entries = generated_faqs(catalog, session.recipe_id, session.recipe)
+        stored = generated_reply(entries, question) or similar_faq(entries, question)
+    reviewed = reviewed_source(stored) if stored else []
     try:
         with nullcontext(db) if db is not None else closing(open_client()) as client:
-            if not client.collection_exists(settings.CULINARY_COLLECTION):
-                return {"sources": []}
-            hits = search(client, settings.CULINARY_COLLECTION, s["payload"]["message"])
+            hits = search(client, settings.CULINARY_COLLECTION, question) if client.collection_exists(settings.CULINARY_COLLECTION) else []
     except (ValueError, ConnectionError, httpx.HTTPError, ollama.ResponseError, RuntimeError):
-        return {"sources": []}
+        hits = []
     sources = [
         {
             "number": i,
@@ -552,7 +567,7 @@ def _retrieve_knowledge(s: CookingState, runtime: Runtime[CookingContext]) -> di
         }
         for i, hit in enumerate(hits, 1)
     ]
-    return {"sources": sources}
+    return {"sources": [{**source, 'number': i} for i, source in enumerate([*reviewed, *sources], 1)]}
 
 
 def _guidance(s: CookingState, runtime: Runtime[CookingContext], *, recovery: bool,

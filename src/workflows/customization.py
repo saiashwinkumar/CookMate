@@ -39,6 +39,7 @@ from src.tools.amounts import _parse_amount
 from src.tools.consistency import validate_consistency
 from src.tools.history import export_history, restore_history
 from src.tools.ingredients import _ingredient, _lookup, _mentions, _name_index
+from src.tools.recipe_faq import generated_faqs, generated_reply, reviewed_source, similar_faq
 from src.tools.summary import _recipe_key, get_recipe_summary
 from src.tools.validation import check_restrictions, unsafe_change
 from src.utils.text import _words
@@ -116,6 +117,10 @@ def answer_question(s: CustomState, runtime: Runtime[RecipeCatalog]) -> dict:
     """Answer overview/preparation doubts without modifying the recipe or phase."""
     from src.retrieval.qdrant import search
     recipe = draft(s)
+    entries = generated_faqs(runtime.context, s['recipe_history']['recipe_id'], recipe)
+    exact = generated_reply(entries, s['payload']['message'])
+    if exact and not s['preferences']:
+        return show('text', exact['answer'], {'sources': exact['sources']})
     sources = []
     client = runtime.context.client
     try:
@@ -126,6 +131,8 @@ def answer_question(s: CustomState, runtime: Runtime[RecipeCatalog]) -> dict:
                        for i, hit in enumerate(hits, 1)]
     except (ValueError, ConnectionError, httpx.HTTPError, ollama.ResponseError, RuntimeError):
         logger.debug("Cooking references unavailable for overview chat", exc_info=True)
+    if stored := exact or similar_faq(entries, s['payload']['message']):
+        sources = [{**source, 'number': i} for i, source in enumerate([*reviewed_source(stored), *sources], 1)]
     answer = AgentTools().cooking_guidance({
         'message': s['payload']['message'], 'phase': s['phase'],
         'recipe': recipe.model_dump(exclude={'metadata'}), 'current_step': None,

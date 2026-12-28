@@ -358,7 +358,7 @@ def test_checkpointed_proposal_reopens_and_survives_side_question():
             assert preview["type"] == "recipe_preview" and preview["data"]["version"] == 0
             choices = _turn(graph, config, "missing_ingredients")
             assert choices["type"] == "multi_select"
-            assert choices["available_actions"] == ["submit_ingredients", "cancel"]
+            assert choices["available_actions"] == ["submit_ingredients", "question", "cancel"]
             assert len(choices["data"]["options"]) == len(choices["data"]["ingredient_ids"])
             assert _turn(graph, config, "cancel")["type"] == "recipe_preview"
             _turn(graph, config, "missing_ingredients")

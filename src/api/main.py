@@ -125,7 +125,9 @@ def recipe_detail(request: Request, identity: Owner, recipe_id: str):
     row = catalog.listings.get(rid)
     if row is None:
         raise HTTPException(404, "Recipe not found.")
-    return row.detail
+    from src.tools.editorial import display_content
+    from src.tools.recipe_faq import generated_faqs, public_faqs
+    return display_content({**row.detail, 'generated_faqs': public_faqs(generated_faqs(catalog, rid))})
 
 
 @app.get(base + "/sessions/{session_id}")

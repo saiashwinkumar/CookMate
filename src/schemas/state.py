@@ -85,6 +85,7 @@ class CookingState(CookMateState, total=False):
     route: str
     tasks: list[dict]
     sources: list[dict]
+    matched_faq: dict
     assessment: dict
 
 

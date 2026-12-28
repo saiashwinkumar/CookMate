@@ -13,11 +13,13 @@ from src.config import settings
 from src.schemas.cooking import CookingSession
 from src.schemas.recipe_extras import RecipeExtras
 from src.utils.text import _words
+from src.tools.editorial import neutral_text
 
 PREP_QUESTION = "What should I have ready before I start this step?"
 CHECK_QUESTION = "What should I look or listen for to know this step is going well?"
 CACHE_VERSION = 1
 ACTIVE_WEIGHT = .8
+MIN_FAQ_SIMILARITY = .5
 STOP_WORDS = frozenset(
     "a an and are at be can could do does for from have how i in is it me my of on or "
     "should that the their them these this to use was we what when which why will with you your".split()
@@ -98,7 +100,7 @@ def faq_reply(extras, message):
     query = normalize(message)
     for faq in extras.get("faqs", []):
         if normalize(faq["question"]) == query:
-            return faq["answer"], [{
+            return neutral_text(faq["answer"]), [{
                 "title": faq["question"],
                 "source": faq["sources"][0]["url"],
                 "credit": extras.get("author") or extras.get("publisher"),
@@ -124,23 +126,42 @@ def _lexical_scores(text, faq_vectors):
     return scores
 
 
-def step_questions(session: CookingSession, extras: dict) -> list[str]:
+def step_questions(session: CookingSession, extras: dict, reviewed=()) -> list[str]:
     recipe = session.recipe
     index = next((i for i, step in enumerate(recipe.instructions) if step.step_id == session.current_step), None)
     if index is None:
         return []
     active = recipe.instructions[index]
+    history = list(reversed(recipe.instructions[:index]))
+    context_steps = [active, *history]
+    if history:
+        recency = [0.75 ** age for age in range(len(history))]
+        total = sum(recency)
+        weights = [ACTIVE_WEIGHT, *((1 - ACTIVE_WEIGHT) * weight / total for weight in recency)]
+    else:
+        weights = [1.0]
+
+    generated = []
+    for entry in reviewed:
+        if entry['display_phase'] == 'cooking' and active.step_id in entry['relevant_step_ids']:
+            score = sum(weight * entry['step_scores'].get(str(step.step_id), 0)
+                        for weight, step in zip(weights, context_steps, strict=True))
+            if score >= MIN_FAQ_SIMILARITY:
+                generated.append((score, entry['question']))
+    generated.sort(key=lambda match: match[0], reverse=True)
+    suggestions = [question for _, question in generated[:2]]
+    if len(suggestions) == 2:
+        return suggestions
+    fallback = [PREP_QUESTION]
+    if active.monitoring_checks or active.conditional_corrections or active.duration or any(
+        item.step_id == active.step_id for item in recipe.cooking_conditions
+    ):
+        fallback.append(CHECK_QUESTION)
     faqs = extras.get("faqs", [])
     if not faqs:
-        questions = [PREP_QUESTION]
-        if active.monitoring_checks or active.conditional_corrections or active.duration or any(
-            item.step_id == active.step_id for item in recipe.cooking_conditions
-        ):
-            questions.append(CHECK_QUESTION)
-        return questions
+        return suggestions or fallback
 
-    prior = recipe.instructions[:index]
-    contexts = [_step_text(recipe, step) for step in [active, *reversed(prior)]]
+    contexts = [_step_text(recipe, step) for step in context_steps]
     scores = None
     try:
         path = _cache_path(session.recipe_id)
@@ -156,11 +177,7 @@ def step_questions(session: CookingSession, extras: dict) -> list[str]:
         faq_vectors = [_tokens(_faq_text(faq)) for faq in faqs]
         scores = [_lexical_scores(text, faq_vectors) for text in contexts]
 
-    if prior:
-        recency = [0.75 ** age for age in range(len(prior))]
-        total = sum(recency)
-        weights = [ACTIVE_WEIGHT, *((1 - ACTIVE_WEIGHT) * w / total for w in recency)]
-    else:
-        weights = [1.0]
-    ranked = sorted(range(len(faqs)), key=lambda i: sum(w * row[i] for w, row in zip(weights, scores)), reverse=True)
-    return [faqs[i]["question"] for i in ranked[:2]]
+    similarities = [sum(w * row[i] for w, row in zip(weights, scores)) for i in range(len(faqs))]
+    ranked = sorted((i for i, score in enumerate(similarities) if score >= MIN_FAQ_SIMILARITY),
+                    key=similarities.__getitem__, reverse=True)
+    return [*suggestions, *(faqs[i]['question'] for i in ranked)][:2] or fallback

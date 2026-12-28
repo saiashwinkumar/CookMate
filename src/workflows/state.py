@@ -197,9 +197,9 @@ def available_actions(s: CookMateState, catalog: RecipeCatalog | None = None) ->
             return ["select_recipe", "search_recipes"]
         return ["load_home", "browse_recipes", "search_recipes"]
     if phase == INGREDIENTS:
-        return ["submit_ingredients", "cancel"]
+        return ["submit_ingredients", "question", "cancel"]
     if phase == TIME:
-        return ["submit_time", "cancel"]
+        return ["submit_time", "question", "cancel"]
     if phase == SERVINGS:
         recipe = restore_history(s["recipe_history"]).draft_recipe
         action = (

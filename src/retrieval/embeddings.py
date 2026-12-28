@@ -1,6 +1,7 @@
 """Non-truncating Ollama embeddings for source documents and search queries."""
 
 from collections.abc import Iterable, Sequence
+from contextlib import closing
 
 import numpy as np
 import ollama
@@ -27,11 +28,16 @@ def prepare_chunks(documents: Iterable[dict]) -> list[dict]:
     return chunks
 
 
-def embed(texts: Sequence[str]) -> list[list[float]]:
+def embed(texts: Sequence[str], *, timeout: float | None = None) -> list[list[float]]:
     """Embed a single batch and require one vector for each input."""
     if not texts:
         return []
-    result = ollama.embed(model=settings.EMBEDDING_MODEL, input=list(texts), truncate=False)
+    args = dict(model=settings.EMBEDDING_MODEL, input=list(texts), truncate=False)
+    if timeout is None:
+        result = ollama.embed(**args)
+    else:
+        with closing(ollama.Client(timeout=timeout)) as client:
+            result = client.embed(**args)
     vectors = result["embeddings"]
     if len(vectors) != len(texts):
         raise ValueError("Embedding response does not match the input batch size.")
@@ -52,14 +58,15 @@ def embed_query(query: str) -> list[float]:
     return embed([query])[0]
 
 
-def unit_vectors(texts: Sequence[str]) -> dict[str, np.ndarray]:
+def unit_vectors(texts: Sequence[str], *, timeout: float | None = None) -> dict[str, np.ndarray]:
     """Embed distinct passages in batches and normalize them for cosine comparisons."""
     unique = list(dict.fromkeys(texts))
     if not unique:
         return {}
     size = settings.EMBEDDING_BATCH_SIZE
+    options = {'timeout': timeout} if timeout is not None else {}
     result = [vector for i in range(0, len(unique), size)
-              for vector in embed(unique[i:i + size])]
+              for vector in embed(unique[i:i + size], **options)]
     vectors = np.asarray(result, dtype=float)
     norms = np.linalg.norm(vectors, axis=1)
     if not np.isfinite(vectors).all() or (norms <= 0).any():

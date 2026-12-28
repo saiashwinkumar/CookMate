@@ -211,4 +211,12 @@ export type Session = {
   feedback: { rating: number; comment?: string | null } | null
   cooking: Cooking | null
   cooking_methods?: { id: string; name: string }[]
+  recipe_faqs?: {
+    question: string
+    answer: string
+    category: string
+    display_phase: 'overview' | 'customization' | 'cooking' | 'completion'
+    inferred: boolean
+    sources: unknown[]
+  }[]
 }

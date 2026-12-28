@@ -89,6 +89,45 @@ the validated result for the next backend startup. Active sessions keep their
 approved snapshots. Photos and ranked tips are checked against the current
 method, instructions, ingredients, and equipment before display.
 
+Suggested cooking questions use up to two publisher FAQs with a weighted cosine
+similarity of at least 0.5. The active instruction contributes 80% of the score,
+with the remaining weight assigned to earlier instructions. If no FAQ qualifies,
+CookMate offers contextual preparation or doneness questions.
+
+After refreshing publisher data, cache neutral display wording with the local
+ingestion model. The command resumes from accepted edits, checks quantities,
+and retains source quotations for provenance and photo matching:
+
+```sh
+.venv/bin/python -m src.ingestion.editorial
+```
+
+The web API uses this cache for instructions, article advice and FAQ answers.
+Subjective advice is attributed to the recipe author. Source snapshots and
+executable recipes retain the publisher wording.
+
+To generate reviewed recipe FAQs offline from cached publisher articles and
+CookMate's culinary index, run the local Qwen pipeline. Limit the first run to
+a recipe or two so you can inspect the results before processing the catalog.
+
+```sh
+.venv/bin/python -m src.ingestion.recipe_faq --limit 2
+.venv/bin/python -m src.ingestion.recipe_faq
+```
+
+FAQ generation, answer writing and review run separately. The review uses an
+80/100 minimum and rejects unsafe or unsupported answers. Each recipe keeps up
+to ten questions, with cosine similarity used to avoid repeats. Files under
+`data/india_catalog/generated_faqs/` include accepted answers, evidence,
+per-question review decisions and vectors. Use `--recipe-id` to select a
+recipe and `--min-score` to evaluate a different acceptance threshold. By
+default, recipes that already have publisher FAQs are skipped; their publisher
+FAQs remain available to the app as-is. Use `--include-publisher-faqs` only when
+you explicitly want additional generated FAQs for those recipes. A rerun skips completed recipes
+whose source and settings match, and reuses saved drafts when only the review
+prompt or threshold changes. The local database
+only needs to be available at startup to load the recipe and knowledge indexes.
+
 ## Model configuration
 
 Install the project dependencies with `python -m pip install -r requirements.txt`.
