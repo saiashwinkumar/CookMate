@@ -20,7 +20,7 @@ from src.llm.base import ProviderError
 from src.llm.client import structured
 from src.tools.scheduling import _TOOLS
 
-VERSION = 4
+VERSION = 5
 TOOLS = re.compile(r'\b(?:instant pot|pressure cooker|air fryer|lid|mortar|pestle|grinder)\b', re.I)
 MONITOR = re.compile(r'^(?:do check|check (?:on|the|when|if|after)|keep (?:checking|an eye)|watch |stir (?:at intervals|occasionally|periodically|in between))', re.I)
 CORRECTION = re.compile(r'^(?:in case|if (?:it|the|your|there|you find)|should the)\b', re.I)
@@ -80,7 +80,11 @@ def _sentences(text):
 def _heading(text, known=()):
     from src.ingestion.india import HEADING
     normalized = ''.join(c for c in unicodedata.normalize('NFKD', text) if not unicodedata.combining(c))
-    if text.casefold() in {heading.casefold() for heading in known} or normalized.casefold() in {'prep', 'tempering'}:
+    label = re.sub(r'\s*\([^)]*\)\s*$', '', normalized).strip(' :').casefold()
+    if text.casefold() in {heading.casefold() for heading in known} or re.fullmatch(
+            r'(?:prep(?:aration)?|other preparation|tempering|temper(?:\s*/\s*tadka)?|to temper|tadka|marination|fermentation|optional|batter consistency)', label):
+        return True
+    if re.fullmatch(r'(?:(?:adding|pouring|fermenting|toasting) [a-z ,&-]{2,48}|steamed [a-z -]*idli)', label):
         return True
     return len(text.split()) <= 14 and not re.search(r'[.!?;]', text) and (
         HEADING.search(normalized) or METHOD.search(normalized) or normalized.lower().startswith(('for ', 'assembling ', 'garnishing '))
@@ -218,8 +222,12 @@ def normalize_methods(base, raw, selection=None, *, headings=()):
         for action in actions:
             text, sid = action['action'], action['step_id']
             duration, condition = _conditions(sid, text, action['doneness'])
+            previous = paragraphs.get(action['refs'][0].position - 1)
+            title = _step_title(text) or (previous if previous and _heading(previous, headings)
+                                          and not SERVING_ONLY.search(previous) and not STORAGE_ONLY.search(previous)
+                                          else None)
             steps.append(RecipeInstruction(step_id=sid, action=text, duration=duration,
-                dependencies=[steps[-1].step_id] if steps else [], title=_step_title(text),
+                dependencies=[steps[-1].step_id] if steps else [], title=title,
                 monitoring_checks=action['monitoring_checks'], conditional_corrections=action['conditional_corrections'],
                 tips=action['tips'], equipment=equipment_in(text), source_instruction_refs=action['refs']))
             if condition:
@@ -258,6 +266,20 @@ def cache_path(recipe_id):
     return settings.INDIA_CACHE_PATH / 'procedures' / f'{recipe_id}.json'
 
 
+def previous_method(recipe_id, method_id, metadata):
+    """Keep the prior source method available to sessions pinned to it."""
+    try:
+        previous = json.loads(cache_path(recipe_id).with_suffix('.previous').read_text())
+        for entry in previous['methods']:
+            if entry.get('method_id') == method_id:
+                method = StructuredRecipe.model_validate(entry)
+                if method.metadata == metadata:
+                    return method
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
 def _read_cached(recipe_id, base):
     from src.ingestion.extras import recipe_fingerprint
     from src.ingestion.article_procedure import page_revision
@@ -293,6 +315,14 @@ def build_cached_procedure(row, base, raw, *, use_llm=False, build_context=True)
     else:
         methods, assisted = _classify(base, raw, use_llm)
         from src.ingestion.article_procedure import page_revision
+        path = cache_path(row['id'])
+        try:
+            prior = path.read_text()
+            previous = json.loads(prior)
+            if previous['version'] < VERSION and previous['base'] == recipe_fingerprint(base):
+                save(path.with_suffix('.previous'), prior)
+        except (OSError, ValueError, KeyError):
+            pass
         save(cache_path(row['id']), json.dumps({'version': VERSION, 'base': recipe_fingerprint(base), 'llm_assisted': assisted,
                               'page_hash': page_revision(base),
                               'methods': [method.model_dump(mode='json') for method in methods]}, ensure_ascii=False))
@@ -305,6 +335,7 @@ def build_cached_procedure(row, base, raw, *, use_llm=False, build_context=True)
 
 def _normalize_source(base, raw, selection):
     from src.ingestion.article_procedure import cached_page, enrich_method
+    from src.ingestion.step_review import review_steps
     article = cached_page(base)
     methods = normalize_methods(base, raw, selection,
                                 headings=article[0].instruction_headings if article else ())
@@ -312,7 +343,7 @@ def _normalize_source(base, raw, selection):
     # actions verbatim. Ambiguous or multi-method pages retain the source card.
     if article and len(methods) == 1:
         methods[0] = enrich_method(methods[0], article[0])
-    return methods
+    return [review_steps(method, article[0] if article else None) for method in methods]
 
 
 def _classify(base, raw, use_llm):

@@ -241,6 +241,8 @@ def restore_cooking_session(data: dict) -> CookingSession:
 
 def revise_session(session: CookingSession, history: RecipeHistory) -> CookingSession:
     """Rebind an approved revision without losing progress or changing past work."""
+    from src.ingestion.step_context import same_step_context
+
     if (
         history.approved_version != history.current_version
         or history.recipe_id != session.recipe_id
@@ -290,7 +292,8 @@ def revise_session(session: CookingSession, history: RecipeHistory) -> CookingSe
         recipe_version=history.current_version,
         recipe_snapshot=after.model_dump_json(),
         tips_version=None,
-        instruction_tips=[],
+        instruction_tips=[tip.model_dump() for tip in session.instruction_tips
+                          if tip.step_id in new and same_step_context(before, after, new[tip.step_id])],
     )
     data["modification_history"].append(
         {"action": "adaptation", "version": history.current_version}

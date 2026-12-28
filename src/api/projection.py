@@ -10,6 +10,8 @@ from src.tools.sessions import restore_cooking_session, cooking_tasks
 from src.tools.scheduling import _duration, cooking_schedule
 from src.tools.ingredients import ingredient_groups
 from src.tools.glossary import terms_in
+from src.tools.step_questions import publisher_faqs, step_questions
+from src.workflows.state import blocking_request, render_response
 
 
 class Message(BaseModel):
@@ -60,6 +62,10 @@ class SessionView(BaseModel):
 
 
 def project(state, revision, catalog):
+    request = blocking_request(state)
+    if state.get("pending_request") and not request:
+        state = {**state, "pending_request": None}
+        state["response"] = render_response(state, catalog)
     history = restore_history(state["recipe_history"]) if state["recipe_history"] else None
     recipe = history.draft_recipe if history else None
     pending = state["pending_proposal"] or {}
@@ -85,7 +91,9 @@ def project(state, revision, catalog):
                        timers=[{**timer.model_dump(mode="json"), "remaining": timer.remaining(now)}
                                for timer in session.active_timers])
         if active_instruction:
+            cooking['suggested_questions'] = step_questions(session, publisher_faqs(catalog, history.recipe_id))
             from src.ingestion.step_context import step_assistance
+            from src.ingestion.procedure import previous_method
             instruction_text = ' '.join([active_instruction.action, *active_instruction.monitoring_checks,
                                          *active_instruction.conditional_corrections])
             cooking['glossary'] = terms_in(instruction_text)
@@ -95,11 +103,15 @@ def project(state, revision, catalog):
             extras = listing.detail.get('extras') if listing else None
             unavailable = state["preferences"].get("unavailable_equipment", [])
             baseline = state.get('serving_baseline') or {}
-            cooking['step_assistance'] = step_assistance(history.recipe_id, recipe, active_instruction,
-                method=method, verified_page_hash=extras['page_hash'] if extras else None,
+            options = dict(verified_page_hash=extras['page_hash'] if extras else None,
                 baseline_servings=baseline.get('servings') if baseline.get('provenance') == 'user_confirmed'
                     and baseline.get('recipe_id') == history.recipe_id else None,
                 available_equipment=state['available_equipment'], unavailable_equipment=unavailable)
+            assistance = step_assistance(history.recipe_id, recipe, active_instruction, method=method, **options)
+            if not assistance:
+                previous = previous_method(history.recipe_id, recipe.method_id, recipe.metadata)
+                assistance = step_assistance(history.recipe_id, recipe, active_instruction, method=previous, **options)
+            cooking['step_assistance'] = assistance
     cards = []
     for card in state["recommendations"]:
         if catalog.exclusive and card['recipe_id'] not in catalog.recipes:
@@ -126,7 +138,7 @@ def project(state, revision, catalog):
         modifications={k: v for k, v in history.compare().items() if k != "metadata"} if history and history.current_version else {},
         servings=state["target_servings"], checklist_confirmed=bool(history and state["checklist_for"] ==
             {"recipe_id": history.recipe_id, "version": history.current_version}),
-        pending_question=(state["pending_request"] or {}).get("question"), pending_proposal=proposal or None,
+        pending_question=(request or {}).get("question"), pending_proposal=proposal or None,
         cooking=cooking, conversation=chat_messages(state['conversation_history']), feedback=state["feedback"],
         cooking_methods=[{'id': method.method_id, 'name': method.method_name} for method in methods
                          if method.method_id and method.method_name],

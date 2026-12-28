@@ -1,79 +1,102 @@
 import type { Recipe } from './api/types'
 
-// A display outline only. Cooking continues to use every original instruction.
-const words = [
-  ['prep', 'Rinse', /\brins\w*/i],
-  ['prep', 'Wash', /\bwash\w*/i],
-  ['prep', 'Peel', /\bpeel\w*/i],
-  ['prep', 'Chop', /\bchop\w*/i],
-  ['prep', 'Grate', /\bgrat\w*/i],
-  ['prep', 'Soak', /\bsoak\w*/i],
-  ['prep', 'Drain', /\bdrain\w*/i],
-  ['prep', 'Marinate', /\bmarinat\w*/i],
-  ['heat', 'Heat', /\bheat\w*/i],
-  ['heat', 'Sauté', /\bsaut[eé]\w*/i],
-  ['heat', 'Fry', /\bfr(?:y|i)\w*/i],
-  ['heat', 'Toast', /\btoast\w*/i],
-  ['heat', 'Roast', /\broast\w*/i],
-  ['heat', 'Cook', /\bcook\w*/i],
-  ['heat', 'Simmer', /\bsimmer\w*/i],
-  ['heat', 'Boil', /\bboil\w*/i],
-  ['heat', 'Bake', /\bbak\w*/i],
-  ['heat', 'Steam', /\bsteam\w*/i],
-  ['heat', 'Temper', /\btemper\w*/i],
-  ['blend', 'Grind', /\bgrind\w*/i],
-  ['blend', 'Blend', /\bblend\w*/i],
-  ['blend', 'Mash', /\bmash\w*/i],
-  ['combine', 'Mix', /\bmix\w*/i],
-  ['combine', 'Stir', /\bstir\w*/i],
-  ['combine', 'Add', /\badd\w*/i],
-  ['combine', 'Knead', /\bknead\w*/i],
-  ['combine', 'Roll', /\broll\w*/i],
-  ['combine', 'Shape', /\bshap\w*/i],
-  ['finish', 'Rest', /\brest\w*/i],
-  ['finish', 'Cool', /\bcool\w*/i],
-  ['finish', 'Fluff', /\bfluff\w*/i],
-  ['finish', 'Garnish', /\bgarnish\w*/i],
-] as const
+const action =
+  /\b(?:rinse|wash|peel|chop|grate|slice|soak|drain|marinate|heat|saut[eé]|fry|toast|roast|cook|simmer|boil|bake|steam|temper|grind|blend|mash|mix|stir|add|knead|roll|shape|rest|cool|fluff|garnish|pour|transfer|combine|press|whisk)\b/gi
+const prep = /^(rinse|wash|peel|chop|grate|slice|soak|drain|marinate)$/i
+const heat = /^(heat|saut[eé]|fry|toast|roast|cook|simmer|boil|bake|steam|temper)$/i
+const processing = /^(grind|blend|mash|knead|roll|shape)$/i
 
-type Group = { key: string; labels: string[] }
-const join = (labels: string[]) =>
-  labels.length < 2 ? labels[0] : labels.slice(0, -1).join(', ') + ' & ' + labels.at(-1)
+const quantity =
+  /^(?:\d[\d¼½¾⅓⅔./]*|[¼½¾⅓⅔])(?:\s*(?:to|[–-])\s*(?:\d[\d¼½¾⅓⅔./]*|[¼½¾⅓⅔]))?\s*(?:(?:cups?|tbsps?|tsps?|tablespoons?|teaspoons?|grams?|kg|ml)\s+(?:of\s+)?)?(?=\p{L})/iu
+const fragment =
+  /^(?:and|or|to|with|in|into|on|then|off|well|often|gently|occasionally|thoroughly|frequently)\b/i
 
-export function overviewPlan(recipe: Recipe): string[] {
-  const groups: Group[] = []
-  for (const step of recipe.instructions) {
-    const heading = step.article_sources?.[0]?.heading
-      ?.split(' / ')
-      .at(-1)
-      ?.replace(/\([^)]*\)/g, '')
+function actionPhrase(sentence: string) {
+  const matches = [...sentence.matchAll(action)]
+  const phrases: string[] = []
+  let connected: string[] = []
+  for (let i = 0; i < matches.length; i++) {
+    const verb = matches[i]
+    const end = matches[i + 1]?.index ?? sentence.length
+    const tail = sentence.slice(verb.index + verb[0].length, end)
+    const object = tail
+      .replace(/\([^)]*\)/g, '')
+      .split(/\b(?:until|till|over|for \d|on (?:a |the )?(?:low|medium|high)|then)\b|[,;.!?]/i)[0]
       .trim()
-    const matches = words
-      .flatMap(([kind, label, pattern]) => {
-        const match = pattern.exec(step.action)
-        return match ? [{ kind, label, index: match.index }] : []
-      })
-      .sort((a, b) => a.index - b.index)
-    const previous = groups.at(-1)
-    const family = matches[0]?.kind
-    const key = heading ?? (family === 'combine' && previous ? previous.key : (family ?? 'other'))
-    const labels = heading
-      ? [heading]
-      : matches.length
-        ? matches.slice(0, 3).map((match) => match.label)
-        : [(step.title ?? step.action.split(/[.!?;]/)[0]).split(/\s+/).slice(0, 6).join(' ')]
-    if (previous?.key === key)
-      previous.labels = [...new Set([...previous.labels, ...labels])].slice(0, 4)
-    else groups.push({ key, labels: [...new Set(labels)] })
+      .replace(quantity, '')
+      .replace(/^[,\s]+|[,\s]+$/g, '')
+      .split(/\s+/)
+      .slice(0, 8)
+      .join(' ')
+      .replace(/(?:\s+(?:and|or|to|with|in|into|on|the|a|an|before))+\s*$/i, '')
+    const word = verb[0].toLowerCase()
+    const result = processing.test(word) && /^(?:to|into) (?:a |the )?[\w -]{3,}$/i.test(object)
+    if (!object || (fragment.test(object) && !result)) {
+      connected = /^[\s,&]*(?:(?:and|or)\s*)?$/i.test(tail) ? [...connected, word] : []
+      continue
+    }
+    const verbs = [...new Set([...connected, word])]
+    const phrase = verbs.length > 1 ? verbs.slice(0, -1).join(', ') + ' and ' + verbs.at(-1) : word
+    phrases.push(phrase + ' ' + object)
+    connected = []
   }
-  const size = Math.max(1, Math.ceil(groups.length / 6))
+  return phrases.find((phrase) => processing.test(phrase.split(' ')[0])) ?? phrases[0] ?? ''
+}
+
+function shortAction(text: string) {
+  const sentences = text.split(/(?<=[.!?])\s+/)
+  return (
+    sentences.map(actionPhrase).find(Boolean) ??
+    sentences[0]
+      .replace(/[.!?]$/, '')
+      .trim()
+      .split(/\s+/)
+      .slice(0, 9)
+      .join(' ')
+  )
+}
+
+// This outline is display-only. Detailed cooking keeps every reviewed instruction.
+export function overviewPlan(recipe: Recipe): string[] {
+  const groups: { key: string; phrases: string[]; size: number }[] = []
+  for (const step of recipe.instructions) {
+    const headings = step.article_sources?.[0]?.heading?.split(' / ') ?? []
+    const heading = headings.length > 1 ? headings.at(-1) : undefined
+    const phrase = shortAction(step.action)
+    const verb = [...phrase.matchAll(action)][0]?.[0] ?? ''
+    const previous = groups.at(-1)
+    const key =
+      heading ??
+      (prep.test(verb)
+        ? 'prep'
+        : heat.test(verb)
+          ? 'heat'
+          : processing.test(verb)
+            ? 'process'
+            : (previous?.key ?? 'other'))
+    if (!phrase) continue
+    if (previous?.key === key && (heading || previous.size < 4)) {
+      previous.size++
+      if (!previous.phrases.includes(phrase)) previous.phrases.push(phrase)
+    } else {
+      groups.push({ key, phrases: [phrase], size: 1 })
+    }
+  }
+  const groupSize = Math.max(1, Math.ceil(groups.length / 6))
   const outline: string[] = []
-  for (let i = 0; i < groups.length; i += size) {
-    const labels = [...new Set(groups.slice(i, i + size).flatMap((group) => group.labels))].slice(
-      0,
-      4,
-    )
-    outline.push(join(labels))
+  for (let i = 0; i < groups.length; i += groupSize) {
+    const phrases = groups.slice(i, i + groupSize).flatMap((group) => group.phrases)
+    const next =
+      phrases
+        .slice(1)
+        .find((phrase) =>
+          /\b(?:saut[eé]|fry|grind|blend|bake|simmer|steam|temper)\b/i.test(phrase),
+        ) ?? phrases.at(-1)
+    const text =
+      phrases.length > 1 && next !== phrases[0]
+        ? `${phrases[0]}, then ${next?.toLowerCase()}`
+        : phrases[0]
+    outline.push(text.charAt(0).toUpperCase() + text.slice(1))
   }
   return outline
 }

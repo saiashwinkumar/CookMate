@@ -79,6 +79,7 @@ class RecipeInstruction(RecipeSchemaModel):
     equipment: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     source_instruction_refs: list[SourceInstruction] = Field(default_factory=list, exclude_if=lambda value: not value)
     article_sources: list[SourceReference] = Field(default_factory=list, exclude_if=lambda value: not value)
+    quantity_hint_ids: list[int] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
 class RecipeCookingCondition(RecipeSchemaModel):

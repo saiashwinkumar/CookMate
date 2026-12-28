@@ -60,11 +60,23 @@ COOKING_INTENT = (
     CONVERSATION
     + STARTING_AMOUNT
     + """
-Use problem for an actual mishap and recovery for a request to fix one.
-Uncertainty about readiness or a hypothetical problem alone is guidance.
+During cooking, default to advice. Set explicit_request only when the latest
+message clearly asks CookMate to revise the instructions or proposes fixing a
+specific mishap the cook has already reported. Copy the whole request sentence
+verbatim, including punctuation and any question framing. If uncertain, leave it
+null and answer.
+"Please replace the eggplant with zucchini" is an explicit recipe edit.
+"I used a smaller eggplant, is it fine?", "Would that change the recipe?",
+"Can I omit the chives?", and "I don't have an oven" are advice requests.
+Give practical guidance first, and mention an edit only if it would help.
+Use problem or recovery for a reported mishap. Set explicit_request for recovery
+only when the cook also asks how to fix it. Never treat a hypothetical as one.
 Use clarify with a focused question in answer if the goal is unclear.
 Set needs_retrieval only when culinary references would materially help answer
 the question beyond recipe context. Otherwise answer advice immediately.
+For preparation questions, identify what the cook should set out, check, or get
+into the right state for the displayed action. Treat completed work as done and
+explain what carries over. Do not repeat the previous instruction.
 Never recommend adding liquid to burning oil or moving a burning pan.
 Set answerable false if the question is outside cooking or cannot be answered
 reliably from the available context. Explain the limitation and ask one useful
@@ -83,6 +95,7 @@ Never claim to have changed the recipe, approved a proposal or completed work.
 Never suggest adding liquid to smoking or burning oil or moving a burning pan.
 Return the numbers of the references you used in source_numbers. Use an empty
 list when the answer comes entirely from the recipe or more information is needed.
+Only cite entries in sources. If sources is empty, source_numbers must be [].
 """
 
 COOKING_QUESTION = (
@@ -92,6 +105,24 @@ COOKING_QUESTION = (
 Answer the question directly in the context of the current dish. Distinguish
 an earlier instruction being viewed from work underway. Ask for clarification
 if the supplied evidence does not support a specific answer.
+For something the cook already changed, say whether it is likely to work,
+explain the main tradeoff, and offer an observable cue or practical next move.
+Use ordinary culinary knowledge if the recipe or references do not address the
+question directly. Distinguish general guidance from recipe-specific facts.
+If a revision could not be validated, use the given reason to explain what is
+still feasible. Do not recommend the rejected revision or promise a change.
+For questions about what to have ready, start with the next practical check for
+the displayed action. Name the ingredients in the form needed now, the tool to
+have ready, or what to verify from a prerequisite, whichever is relevant. Treat
+completed work as done. Explain the handoff or why a setup detail matters rather
+than repeating the preceding instruction. Use a stated quantity only when it
+belongs to this action, and distinguish preheating from heating during the step.
+For questions about how the step is going, give one or two observable cues and
+what to do if the cue is missing, where supported. Describe the difference between
+normal progress and the stopping point. Avoid repeating the full instruction.
+When suggestion_focus is supplied, keep the answer concise and specific to that focus.
+Keep the displayed action separate from later actions. Never tell the cook to
+add another ingredient or move ahead unless the displayed instruction calls for it.
 Set answerable false when the question is outside cooking or the evidence is
 insufficient for a reliable answer. Explain what information would help.
 """
@@ -106,6 +137,8 @@ distinct, concrete corrective instructions, best supported first. Explain the
 choice in reason. These are proposals awaiting approval. Do not repeat completed
 work or assume unused ingredients. If there is insufficient information or
 no supported fix, return empty options and a clarifying question in reason.
+Set uncertainty low only when the fix is supported and can be carried out safely
+from the cook's reported progress and equipment. Otherwise give guidance in reason.
 """
 )
 

@@ -173,7 +173,8 @@ def _pear():
 
 
 _ADAPT = json.dumps({"decision": {"intent": "adaptation", "requires_clarification": False}})
-_COOK_ADAPT = json.dumps({"intent": "adaptation"})
+def _cook_adapt(request):
+    return json.dumps({"intent": "adaptation", "explicit_request": request})
 
 
 def _ask(s, text, plan):
@@ -352,9 +353,9 @@ def test_mid_session_change_keeps_progress_active_timer_and_version():
     with patch.object(
         AgentTools,
         "_chat",
-        side_effect=[_COOK_ADAPT, json.dumps(_plan(_change("chives"), steps=[(4, None)]))],
+        side_effect=[_cook_adapt("Leave out the chives."), json.dumps(_plan(_change("chives"), steps=[(4, None)]))],
     ):
-        proposed = cook(s, "user_message", message="Can I omit the chives?")
+        proposed = cook(s, "user_message", message="Leave out the chives.")
     assert proposed["response"]["type"] == "modification_proposal"
     assert proposed["cooking_session"]["recipe_snapshot"] == before["recipe_snapshot"]
     accepted = cook(
@@ -374,9 +375,15 @@ def test_mid_session_change_keeps_progress_active_timer_and_version():
             action="modify_preparation",
             steps=[(sid, action)],
         )
-        with patch.object(AgentTools, "_chat", side_effect=[_COOK_ADAPT, json.dumps(bad)]):
-            denied = cook(accepted, "user_message", message="Can I use a different cut?")
-        assert denied["response"]["type"] == "clarification"
+        request = f"Update the recipe to dice the {ingredient}."
+        with patch.object(AgentTools, "_chat", side_effect=[
+            _cook_adapt(request), json.dumps(bad),
+            json.dumps({"answer": "Keep those already prepared as they are.", "source_numbers": []}),
+        ]):
+            denied = cook(accepted, "user_message", message=request)
+        assert denied["response"]["type"] == "text"
+        assert denied["pending_request"] is None and denied["pending_proposal"] is None
+        assert "complete_step" in denied["response"]["available_actions"]
         assert denied["decision"]["validation"] == "cooking_progress"
         assert denied["cooking_session"]["recipe_snapshot"] == session["recipe_snapshot"]
 
@@ -391,13 +398,16 @@ def test_mid_session_change_keeps_progress_active_timer_and_version():
         ],
     )
     with patch.object(
-        AgentTools, "_chat", side_effect=[_COOK_ADAPT, json.dumps(compound)]
+        AgentTools, "_chat", side_effect=[
+            _cook_adapt("Use cucumber and celery instead of radishes."), json.dumps(compound),
+            json.dumps({"answer": "Keep the radishes in the current step.", "source_numbers": []}),
+        ]
     ) as model:
         locked = cook(
             accepted, "user_message", message="Use cucumber and celery instead of radishes."
         )
-    assert model.call_count == 2
-    assert locked["response"]["type"] == "clarification"
+    assert model.call_count == 3
+    assert locked["response"]["type"] == "text"
     assert locked["decision"]["validation"] == "cooking_progress"
     assert locked["cooking_session"]["active_timers"] == session["active_timers"]
     assert locked["recipe_history"] == accepted["recipe_history"]

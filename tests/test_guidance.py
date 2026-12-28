@@ -287,7 +287,7 @@ def test_approved_revision_rebuilds_tips_once_and_discards_stale_explanations(mo
         "_chat",
         side_effect=[
             json.dumps({"tips": [{"step_id": 55, "tip": "Scatter the chives evenly."}]}),
-            json.dumps({"intent": "adaptation"}),
+            json.dumps({"intent": "adaptation", "explicit_request": "Leave out the chives."}),
             json.dumps(plan),
             json.dumps({"tips": [{"step_id": 25, "tip": "Make the slices thin and even."}]}),
         ],

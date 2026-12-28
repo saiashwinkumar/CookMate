@@ -5,7 +5,9 @@ from fractions import Fraction
 from functools import cache
 from uuid import uuid4
 
+import httpx
 import numpy as np
+import ollama
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
@@ -50,7 +52,6 @@ from src.workflows.state import (
     load_review,
     plan_adaptation,
     render_response,
-    unanswered_question,
 )
 
 logger = logging.getLogger(__name__)
@@ -117,11 +118,14 @@ def answer_question(s: CustomState, runtime: Runtime[RecipeCatalog]) -> dict:
     recipe = draft(s)
     sources = []
     client = runtime.context.client
-    if client is not None and client.collection_exists(settings.CULINARY_COLLECTION):
-        hits = search(client, settings.CULINARY_COLLECTION, s['payload']['message'])
-        sources = [{'number': i, **{key: hit.payload[key] for key in
-                   ('key', 'title', 'text', 'source', 'credit', 'license')}}
-                   for i, hit in enumerate(hits, 1)]
+    try:
+        if client is not None and client.collection_exists(settings.CULINARY_COLLECTION):
+            hits = search(client, settings.CULINARY_COLLECTION, s['payload']['message'])
+            sources = [{'number': i, **{key: hit.payload[key] for key in
+                       ('key', 'title', 'text', 'source', 'credit', 'license')}}
+                       for i, hit in enumerate(hits, 1)]
+    except (ValueError, ConnectionError, httpx.HTTPError, ollama.ResponseError, RuntimeError):
+        logger.debug("Cooking references unavailable for overview chat", exc_info=True)
     answer = AgentTools().cooking_guidance({
         'message': s['payload']['message'], 'phase': s['phase'],
         'recipe': recipe.model_dump(exclude={'metadata'}), 'current_step': None,
@@ -129,8 +133,7 @@ def answer_question(s: CustomState, runtime: Runtime[RecipeCatalog]) -> dict:
         'recent_messages': s['conversation_history'][-settings.RECENT_MESSAGES:], 'sources': sources,
     }, recovery=False)
     message = answer['answer']
-    return show('text', message, {'sources': answer['sources']},
-                **({'pending_request': unanswered_question(message)} if not answer.get('answerable', True) else {}))
+    return show('text', message, {'sources': answer['sources']})
 
 
 def _route_reply(s: CustomState, review: AgentState, reply: _ReviewReply) -> dict:

@@ -541,11 +541,7 @@ export default function CookMate({ photos }: { photos: PhotoCandidate[] }) {
   const currentArticle = article?.recipe_id === session?.recipe_id ? article : null
   const info = data?.recipe
   const actions = session?.response.available_actions ?? []
-  const can = (event: string) =>
-    !busy &&
-    actions.includes(event) &&
-    (!chatFailure ||
-      ['question', 'user_message', 'cancel', 'pause_cooking', 'resume_cooking'].includes(event))
+  const can = (event: string) => !busy && actions.includes(event)
   const proposal = session?.pending_proposal
   const servings = session?.servings ?? info?.servings
   const step = data?.instructions.find((step) => step.step_id === cooking?.current_step)
@@ -991,6 +987,18 @@ export default function CookMate({ photos }: { photos: PhotoCandidate[] }) {
       })}
     </div>
   )
+  const stepAmounts = (item: Recipe['instructions'][number]) =>
+    data?.ingredients
+      .filter(
+        (ingredient) =>
+          ingredient.ingredient_id !== null &&
+          item.quantity_hint_ids?.includes(ingredient.ingredient_id) &&
+          ingredient.quantity,
+      )
+      .map((ingredient) =>
+        [ingredient.quantity, ingredient.unit, ingredient.name].filter(Boolean).join(' '),
+      )
+      .join(' · ')
   const stepList = () => (
     <ol className="space-y-3">
       {data?.instructions.map((item, i) => (
@@ -1001,6 +1009,35 @@ export default function CookMate({ photos }: { photos: PhotoCandidate[] }) {
           <div>
             {item.title && <p className="mb-1 font-bold">{item.title}</p>}
             <p>{item.action}</p>
+            {stepAmounts(item) && (
+              <p className="mt-1 text-muted">
+                <b>Use:</b> {stepAmounts(item)}
+              </p>
+            )}
+            {view === 'cook' &&
+              (() => {
+                const conditions = data.cooking_conditions.find(
+                  (row) => row.step_id === item.step_id,
+                )
+                const settings = [
+                  conditions?.flame_intensity,
+                  conditions?.temperature,
+                  item.duration,
+                  ...(item.equipment ?? []),
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+                return (
+                  <>
+                    {settings && <p className="mt-1 text-muted">{settings}</p>}
+                    {conditions?.completion_indicator && (
+                      <p className="mt-1">
+                        <b>How to tell it’s done:</b> {conditions.completion_indicator}
+                      </p>
+                    )}
+                  </>
+                )
+              })()}
             {!!item.monitoring_checks?.length && (
               <div className="mt-2">
                 <b>While cooking</b>
@@ -1052,8 +1089,8 @@ export default function CookMate({ photos }: { photos: PhotoCandidate[] }) {
       </button>
     </form>
   )
-  async function askCookMate() {
-    const text = message.trim()
+  async function askCookMate(suggested?: string) {
+    const text = (suggested ?? message).trim()
     if (!text || busy || !session) return
     await run(async () => {
       setChatPending(true)
@@ -1062,14 +1099,18 @@ export default function CookMate({ photos }: { photos: PhotoCandidate[] }) {
       cancelChat.current = false
       try {
         let next = await submit(view === 'cook' ? 'user_message' : 'question', { message: text })
-        if (cancelChat.current && next.response.available_actions.includes('cancel'))
+        const newProposal = next.pending_proposal &&
+          next.pending_proposal.proposal_id !== session.pending_proposal?.proposal_id
+        const newQuestion = next.pending_question && next.pending_question !== session.pending_question
+        if (cancelChat.current && (newProposal || newQuestion) && next.response.available_actions.includes('cancel'))
           next = await sendEvent(next, 'cancel')
         publish(next, view)
-        setMessage('')
+        if (!suggested) setMessage('')
       } catch {
-        setChatFailure(
-          'Cooking help is unavailable right now. Your progress is saved. Retry your question, or cancel this request to continue.',
-        )
+        // The reply may have been saved even if the connection dropped.
+        const latest = await readSession(session.session_id).catch(() => null)
+        if (latest) publish(latest, view)
+        setChatFailure('I couldn’t load the chat reply. You can keep cooking or try asking again.')
       } finally {
         setChatPending(false)
         setCancelingChat(false)
@@ -1096,7 +1137,7 @@ export default function CookMate({ photos }: { photos: PhotoCandidate[] }) {
 
   async function startCooking() {
     await run(async () => {
-      if (!session || chatFailure) return
+      if (!session) return
       let next = session
       if (next.response.available_actions.includes('confirm_checklist')) {
         next = await submit('confirm_checklist', ref)
@@ -1245,7 +1286,7 @@ export default function CookMate({ photos }: { photos: PhotoCandidate[] }) {
         )}
         {proposalPanel}
       </div>
-      {(chatPending || session.pending_question || proposal || chatFailure) && (
+      {(chatPending || (session.pending_question && !proposal)) && (
         <div className="mb-3 space-y-2">
           {!chatPending && (
             <p className="text-sm text-muted">
@@ -1259,6 +1300,16 @@ export default function CookMate({ photos }: { photos: PhotoCandidate[] }) {
           >
             Cancel request
           </button>
+        </div>
+      )}
+      {view === 'cook' && !!cooking?.suggested_questions?.length && (
+        <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="Suggested questions">
+          {cooking.suggested_questions.map((question) => (
+            <button key={question} type="button" className="rounded-full border border-line bg-transparent px-3 py-1 text-left text-xs text-pine"
+              disabled={!can('user_message')} onClick={() => void askCookMate(question)}>
+              {question}
+            </button>
+          ))}
         </div>
       )}
       {chatForm()}
@@ -1917,7 +1968,7 @@ export default function CookMate({ photos }: { photos: PhotoCandidate[] }) {
                     className={`${panel} mt-5 flex flex-wrap items-center justify-between gap-3`}
                   >
                     <p className="text-sm text-muted">
-                      {session.pending_question || proposal || chatFailure
+                      {session.pending_question || proposal
                         ? 'Resolve or cancel your chat request before cooking.'
                         : 'Ready with your ingredients and equipment?'}
                     </p>
@@ -1926,7 +1977,6 @@ export default function CookMate({ photos }: { photos: PhotoCandidate[] }) {
                       disabled={
                         busy ||
                         editingServings ||
-                        !!chatFailure ||
                         (!can('confirm_checklist') && !can('start_cooking'))
                       }
                       onClick={() => void startCooking()}
@@ -1975,6 +2025,7 @@ export default function CookMate({ photos }: { photos: PhotoCandidate[] }) {
                           {[
                             condition?.temperature,
                             condition?.flame_intensity,
+                            step.duration,
                             ...(step.equipment ?? []),
                           ]
                             .filter(Boolean)
@@ -1985,6 +2036,11 @@ export default function CookMate({ photos }: { photos: PhotoCandidate[] }) {
                             ))}
                         </p>
                         <p className="mb-4 text-lg leading-relaxed">{step.action}</p>
+                        {stepAmounts(step) && (
+                          <p className="mb-3 text-sm">
+                            <b>Use:</b> {stepAmounts(step)}
+                          </p>
+                        )}
                         <section className="my-4" aria-label="Photos for this step">
                           <h2 className="mb-2 text-sm font-bold">Photos for this step</h2>
                           {!!cooking.step_assistance?.images?.length ? (

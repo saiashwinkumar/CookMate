@@ -27,6 +27,8 @@ if __name__ == '__main__':
             raise ValueError('Unsupported test response')
         if 'unavailable answer' in message:
             raise ValueError('Unsupported test response')
+        if data.get('suggestion_focus') == 'mise_en_place':
+            return json.dumps({'answer':'Set out what the current action needs before you turn on the heat.', 'source_numbers':[]})
         if (schema or {}).get('title') == 'CookingAnswer':
             return json.dumps({'answer':'Follow the current source instruction.', 'source_numbers':[]})
         return json.dumps({'intent':'technique','answer':'Follow the current source instruction.'})

@@ -28,7 +28,7 @@ from src.schemas.state import (
 from src.workflows.customization import customize
 from src.workflows.discovery import discover
 from src.workflows.events import CookingContext, EventError, cook, validate_event
-from src.workflows.state import render_response, unanswered_question
+from src.workflows.state import blocking_request, render_response
 from src.tools.validation import ScalingReviewRequired
 from src.ingestion.guided import RecipePreparationError
 
@@ -57,8 +57,8 @@ def build_session_graph(
                 raise EventError('Recipe catalog changed. Start a new session from Discover.')
             event = UserEvent.model_validate(request)
             name, payload = event.event, event.payload
-            if name in {'user_message', 'question', 'problem'} and (current.get('pending_request') or {}).get('kind') == 'unanswered_question':
-                current = {**current, 'pending_request': None}
+            if current.get("pending_request") and not blocking_request(current):
+                current = {**current, "pending_request": None}
             if name == "end_session":
                 validate_event(current, request)
                 result = {
@@ -114,14 +114,14 @@ def build_session_graph(
             if request.get('event') in {'user_message', 'question', 'problem'} and current['phase'] != DISCOVERY:
                 message = (
                     'I don’t have a reliable answer to that yet. Try asking about one ingredient or step, '
-                    'or cancel this request to continue.' if isinstance(exc, ValueError) else
-                    'I can’t reach cooking help right now. You can retry your question or cancel this request to continue.'
+                    'and I’ll try again.' if isinstance(exc, ValueError) else
+                    'I can’t reach cooking help right now. You can retry your question.'
                 )
                 log = [*current['conversation_history'],
                        {'role': 'user', 'content': request['payload']['message'], 'kind': 'chat'},
                        {'role': 'assistant', 'content': message, 'kind': 'chat'}]
                 result.update(response={'type': 'text', 'message': message},
-                              pending_request=current.get('pending_request') or unanswered_question(message),
+                              pending_request=current.get('pending_request'),
                               conversation_history=log)
                 if current.get('cooking_session'):
                     result['cooking_session'] = {**current['cooking_session'], 'conversation_history': log}

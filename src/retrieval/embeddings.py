@@ -2,6 +2,7 @@
 
 from collections.abc import Iterable, Sequence
 
+import numpy as np
 import ollama
 
 from src.config import settings
@@ -49,3 +50,18 @@ def generate_embeddings(chunks: Sequence[dict]) -> list[list[float]]:
 
 def embed_query(query: str) -> list[float]:
     return embed([query])[0]
+
+
+def unit_vectors(texts: Sequence[str]) -> dict[str, np.ndarray]:
+    """Embed distinct passages in batches and normalize them for cosine comparisons."""
+    unique = list(dict.fromkeys(texts))
+    if not unique:
+        return {}
+    size = settings.EMBEDDING_BATCH_SIZE
+    result = [vector for i in range(0, len(unique), size)
+              for vector in embed(unique[i:i + size])]
+    vectors = np.asarray(result, dtype=float)
+    norms = np.linalg.norm(vectors, axis=1)
+    if not np.isfinite(vectors).all() or (norms <= 0).any():
+        raise ValueError('Invalid passage embedding.')
+    return dict(zip(unique, vectors / norms[:, None], strict=True))

@@ -251,9 +251,13 @@ def conversational_message(message: str) -> str:
     return re.sub(r"https?://[^\s<>]+", "", message).strip()
 
 
-def unanswered_question(message: str) -> dict:
-    """Keep progress gated until an unsupported question is clarified or canceled."""
-    return {'kind': 'unanswered_question', 'question': message}
+def blocking_request(state: CookMateState) -> dict | None:
+    """Ignore advisory chat holds saved by older versions."""
+    request = state.get("pending_request")
+    kind = (request or {}).get("kind")
+    if kind == "unanswered_question" or (state["phase"] == COOK and kind == "adaptation"):
+        return None
+    return request
 
 
 def render_response(
@@ -323,6 +327,8 @@ def render_response(
         data["pending_proposal"] = {key: proposal[key] for key in public_keys if key in proposal}
     if s["pending_request"]:
         data["pending_question"] = s["pending_request"]["question"]
+    else:
+        data.pop("pending_question", None)
     actions = available_actions(s, catalog)
     if any(s["phase"] not in RULES[action][1] for action in actions):
         raise ValueError("Response contains an action outside the current phase.")
@@ -494,6 +500,8 @@ def plan_adaptation(s: CookMateState, catalog: RecipeCatalog, message: str) -> d
     def stage(plan, evidence):
         if unsafe_change(plan.model_dump_json()):
             raise AdaptationIssue("safety", "The proposal contained an unsafe change.")
+        if state["phase"] == COOK and plan.uncertainty != "low":
+            raise AdaptationIssue("missing_information", "The proposed change to the remaining steps is uncertain.")
         introduced = {
             c.replacement.name.casefold() if c.replacement else c.ingredient.casefold()
             for c in plan.changes
@@ -544,6 +552,11 @@ def plan_adaptation(s: CookMateState, catalog: RecipeCatalog, message: str) -> d
             decision = record_plan(plan, evidence)
             if plan.recommended_action == "request_clarification":
                 return clarify(plan.clarification_question, plan.user_explanation)
+            if plan.recommended_action in {"decline_modification", "suggest_alternative_recipe"}:
+                data = {"adaptation": decision}
+                if plan.failure_reason == "safety":
+                    data["severity"] = "warning"
+                return reply("text", plan.user_explanation, data)
             history, session, semantic_checks = stage(plan, evidence)
     except ValueError as exc:
         logging.getLogger(__name__).debug("Adaptation validation failed", exc_info=exc)
@@ -567,9 +580,9 @@ def plan_adaptation(s: CookMateState, catalog: RecipeCatalog, message: str) -> d
                 "feasibility": "This change doesn’t fit the recipe or your current setup.",
             }.get(category)
             return clarify(exc.question, f"{prefix} {exc.question}" if prefix else "")
-        return clarify(
-            "I couldn’t put the revised steps together. Which part of the change should we try first?"
-        )
+        if state["phase"] == COOK:
+            return reply("text", "I couldn’t validate the change for the remaining steps.")
+        return clarify("I couldn’t validate the revised steps. Which part of the change should we try first?")
     candidate = history.draft_recipe
     decision["consistency"] = {"status": "passed", "semantic_checks": semantic_checks}
     public = {
@@ -623,8 +636,12 @@ def commit_adaptation(s: CookMateState) -> dict:
         raise ValueError("That proposal belongs to another session.")
     plan = AdaptationDecision.model_validate(proposal["plan"])
     snapshot_key = proposal.get("snapshot_key")
+    constraints = {}
+    if s["phase"] == COOK:
+        current = restore_history(s["recipe_history"]).draft_recipe
+        constraints = _constraints(s, current, proposal["request"])
     history, session, _ = _stage_revision(
-        s,
+        {**s, **constraints},
         plan,
         proposal["request"],
         proposal["evidence"],
@@ -636,6 +653,7 @@ def commit_adaptation(s: CookMateState) -> dict:
             "This recipe differs from the preview. Review a fresh proposal before approving."
         )
     changes = {
+        **constraints,
         "recipe_history": export_history(history),
         "pending_proposal": None,
         "pending_request": None,

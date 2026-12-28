@@ -44,6 +44,10 @@ class CookingIntent(RecipeSchemaModel):
     answer: str | None = None
     answerable: bool = True
     needs_retrieval: bool = False
+    explicit_request: str | None = Field(
+        default=None,
+        description="Verbatim request to edit the plan or fix an actual mishap. Null for advice or ambiguous intent.",
+    )
     estimate: StartingAmount | None = None
 
 
@@ -60,6 +64,7 @@ class RecoveryAssessment(RecipeSchemaModel):
     options: list[str] = Field(max_length=3)
     reason: str
     source_numbers: list[int]
+    uncertainty: Literal["low", "medium", "high"] = "medium"
 
 
 class InstructionTip(RecipeSchemaModel):

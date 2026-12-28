@@ -189,10 +189,16 @@ class AgentTools:
         model = RecoveryAssessment if recovery else CookingAnswer
         prompt = COOKING_RECOVERY if recovery else COOKING_QUESTION
         prompt += cooking_skill("cooking_recovery" if recovery else "cooking_guidance")
-        raw = self._chat(prompt + conversational_response(), context, model.model_json_schema())
+        schema = model.model_json_schema()
+        sources = context["sources"]
+        citations = schema["properties"]["source_numbers"]
+        if sources:
+            citations["items"]["enum"] = list(range(1, len(sources) + 1))
+        else:
+            citations["maxItems"] = 0
+        raw = self._chat(prompt + conversational_response(), context, schema)
         result = model.model_validate_json(raw).model_dump()
         numbers = result.pop("source_numbers")
-        sources = context["sources"]
         if any(n < 1 or n > len(sources) for n in numbers):
             raise ValueError("The cooking response cited an unavailable source.")
         result["sources"] = [

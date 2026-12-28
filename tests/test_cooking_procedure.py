@@ -43,6 +43,97 @@ def test_headings_and_non_cooking_guidance_are_not_actions():
     assert len(method.storage_guidance) == 1
 
 
+def test_step_review_recovers_a_local_detail_and_keeps_short_actions_in_order():
+    from src.ingestion.extras import parse_page
+    from src.ingestion.india import normalize
+    from src.ingestion.step_review import review_steps
+
+    row = {'title': 'Onion curry', 'url': 'https://example.com/curry', 'revision_id': 'source-1',
+           'ingredients': ['1 cup onions', '1 teaspoon cumin seeds'], 'yield_text': '2'}
+    raw = {'title': row['title'], 'instructions_list': [
+        'Preparation', 'Chop the onions.', 'Tempering', 'Set aside.',
+        'Fry onions.', 'Add the cumin seeds.', 'Cool.',
+    ]}
+    method, = normalize_methods(normalize(row, raw), raw)
+    page = parse_page('<article><h2>How to make the curry</h2>'
+                      '<p>Fry onions in a pan over medium heat for 4 minutes until golden.</p></article>', row['url'])
+    reviewed = review_steps(method, page)
+    fry = next(step for step in reviewed.instructions if 'Fry onions' in step.action)
+    assert fry.action.startswith('Chop the onions. Set aside. Fry onions.')
+    assert fry.equipment == ['pan']
+    assert fry.duration == '4 minutes'
+    conditions = next(c for c in reviewed.cooking_conditions if c.step_id == fry.step_id)
+    assert conditions.flame_intensity == 'medium heat'
+    assert conditions.completion_indicator == 'until golden'
+    assert len(fry.source_instruction_refs) == 3
+    assert reviewed.instructions[1].quantity_hint_ids == [2]
+    assert reviewed.instructions[-1].action == 'Cool.'
+    assert reviewed.instructions[1].dependencies == [fry.step_id]
+
+
+def test_local_photo_matches_use_adjacent_text_without_guessing_by_number(tmp_path, monkeypatch):
+    from src.ingestion.extras import build_extras, parse_page
+    from src.ingestion.india import normalize
+
+    row = {'id': BEETROOT, 'source': 'Dassana', 'title': 'Onion rice', 'url': 'https://example.com/rice',
+           'revision_id': 'revision', 'ingredients': ['1 onion', '1 cup rice'], 'yield_text': '2'}
+    raw = {'title': row['title'], 'instructions_list': [
+        'Fry the onion in oil over medium heat.', 'Drain rice in a sieve.',
+    ]}
+    base = normalize(row, raw)
+    method, = normalize_methods(base, raw)
+    html = ('<article><h2>How to make onion rice</h2>'
+            '<p>7. Fry onion in the oil.</p><img src="/onion.jpg" alt="The pan">'
+            '<h3>Recipe 2</h3><p>Fry onion in the oil.</p><img src="/different.jpg" alt="A different pan">'
+            '</article>')
+    extras = build_extras(row, base, parse_page(html, row['url']),
+                          {'page_hash':'b' * 64, 'fetched_at':'2026-12-27T00:00:00Z'})
+    monkeypatch.setattr(settings, 'INDIA_CACHE_PATH', tmp_path)
+    with patch('src.retrieval.embeddings.unit_vectors',
+               side_effect=lambda texts: {text: np.array([1., 0.]) for text in texts}):
+        build_associations(row, [method], extras)
+    images = step_assistance(row['id'], method, method.instructions[0], method=method,
+                             verified_page_hash=extras.page_hash)['images']
+    assert [image['url'] for image in images] == ['https://example.com/onion.jpg']
+
+
+def test_faq_similarity_prefers_the_active_step_and_keeps_earlier_context(tmp_path, monkeypatch):
+    from src.ingestion.extras import build_extras, parse_page
+    from src.ingestion.india import normalize
+    from src.tools.history import RecipeHistory
+    from src.tools.sessions import complete_step, start_session
+    from src.tools.step_questions import build_faq_scores, step_questions
+
+    row = {'id': BEETROOT, 'source': 'Dassana', 'title': 'Onion rice', 'url': 'https://example.com/rice',
+           'revision_id': 'revision', 'ingredients': ['1 onion', '1 cup rice'], 'yield_text': '2'}
+    raw = {'title': row['title'], 'instructions_list': [
+        'Rinse rice in a sieve.', 'Fry onion in oil until golden.',
+    ]}
+    method, = normalize_methods(normalize(row, raw), raw)
+    page = parse_page('''<article><h2>FAQs</h2>
+      <h3>Can I freeze this dish?</h3><p>Freeze once the finished dish has cooled.</p>
+      <h3>Why rinse the rice?</h3><p>Rinsing removes excess surface starch.</p>
+      <h3>When is the onion ready?</h3><p>Look for a golden colour.</p></article>''', row['url'])
+    extras = build_extras(row, method, page, {'page_hash': 'c' * 64, 'fetched_at': '2026-12-27T00:00:00Z'})
+    assert len(extras.faqs) == 3
+
+    def vectors(texts):
+        return [[1., 0., 0.] if 'rice' in text.lower() else
+                [0., 1., 0.] if 'onion' in text.lower() else [0., 0., 1.] for text in texts]
+
+    monkeypatch.setattr(settings, 'INDIA_CACHE_PATH', tmp_path)
+    with patch('src.retrieval.embeddings.embed', side_effect=vectors):
+        build_faq_scores([method], extras)
+    history = RecipeHistory(method, recipe_id=row['id'])
+    history.approve()
+    session = start_session(history)
+    data = extras.model_dump(mode='json')
+    with patch('src.retrieval.embeddings.embed', side_effect=AssertionError('Ranking must work offline')):
+        assert step_questions(session, data)[0] == 'Why rinse the rice?'
+        complete_step(session, session.current_step)
+        assert step_questions(session, data) == ['When is the onion ready?', 'Why rinse the rice?']
+
+
 def test_beetroot_uses_full_article_words_and_all_process_photos(tmp_path, monkeypatch):
     from src.ingestion.article_procedure import cached_page
     from src.ingestion.procedure import _normalize_source
@@ -139,6 +230,14 @@ def test_scaled_cooking_api_keeps_step_photos_and_cosine_tips(tmp_path, monkeypa
         assert len(view.cooking['step_assistance']['images']) == 1
         assert any('Beets' in tip['text'] for tip in view.cooking['step_assistance']['tips'])
         assert all(tip['similarity'] >= .58 for tip in view.cooking['step_assistance']['tips'])
+        assert view.cooking['suggested_questions']
+        faq_text = view.cooking['suggested_questions'][0]
+        faq = next(item for item in extras.faqs if item.question == faq_text)
+        with patch('src.agents.review.AgentTools._chat', side_effect=AssertionError('A publisher FAQ needs no model')):
+            send('user_message', message=faq_text)
+        assert view.conversation[-1].content == faq.answer
+        assert view.conversation[-1].sources[0]['source'] == str(faq.sources[0].url)
+        assert 'complete_step' in view.response.available_actions
 
 
 def recipe_card(recipe_id):
@@ -221,6 +320,12 @@ def test_tip_ranking_and_photo_association_after_a_merge(tmp_path, monkeypatch):
         assert len(assistance['images']) == 1
         assert len(assistance['tips']) == 2
         assert all('potato' in tip['text'] for tip in assistance['tips'])
+        unrelated = method.model_copy(deep=True)
+        unrelated.ingredients.append(method.ingredients[0].model_copy(
+            update={'ingredient_id': 999, 'name': 'unrelated garnish', 'quantity': '1'}))
+        unrelated.equipment.append(method.equipment[0].model_copy(update={'name': 'serving tray'}))
+        assert step_assistance(row['id'], unrelated, step, method=method,
+                               verified_page_hash=extras.page_hash) == assistance
         from src.tools.edits import scale_servings
         scaled = scale_servings(method, 6)
         scaled_step = next(item for item in scaled.instructions if item.step_id == step.step_id)

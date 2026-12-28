@@ -572,9 +572,11 @@
       "fixtures": {
         "CookingIntent": {
           "intent": "problem",
+          "explicit_request": "How can I fix this?",
           "answer": null
         },
         "RecoveryAssessment": {
+          "uncertainty": "low",
           "options": [
             "Toss the salad, then leave excess dressing at the bottom when serving."
           ],
@@ -632,6 +634,7 @@
       "fixtures": {
         "CookingIntent": {
           "intent": "adaptation",
+          "explicit_request": "Leave out the chives at the end, please.",
           "answer": null
         },
         "AdaptationDecision": {

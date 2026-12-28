@@ -163,16 +163,17 @@ def test_demo_questions_preserve_edit_and_recovery(capsys):
         "4",
         "1",
         "1",
-        "How do I prevent lumps in gravy?",
+        "My gravy has lumps. How can I fix this?",
         f"ask {question}",
         "sources",
         "approve",
         "exit",
     ]
-    replies = [answer, {"intent": "problem"}, recovery_assessment, cooking_answer]
+    replies = [answer, {"intent": "problem", "explicit_request": "How can I fix this?"},
+               {**recovery_assessment, "uncertainty": "low"}, cooking_answer]
     with (
         patch("builtins.input", side_effect=answers),
-        replay_queries(),
+        replay_queries(aliases={"My gravy has lumps. How can I fix this?": "How do I prevent lumps in gravy?"}),
         patch(
             "ollama.Client.chat",
             return_value={"message": {"content": json.dumps({"semantic_query": answers[0]})}},

@@ -19,6 +19,9 @@ def prepare_tips(state: dict, session: CookingSession) -> None:
     recipe = session.recipe
     context = adaptation_context(state, recipe, "")
     remaining = {s.step_id for s in recipe.instructions} - set(session.completed_steps)
+    remaining.difference_update(tip.step_id for tip in session.instruction_tips)
+    if not remaining:
+        return
     report = applicable_enrichment(state, recipe) or {}
     try:
         raw = AgentTools()._chat(

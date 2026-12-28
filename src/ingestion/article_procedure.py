@@ -41,7 +41,7 @@ def cached_page(recipe):
         return None
 
 
-def instruction_groups(page):
+def instruction_groups(page, *, include_unnumbered=False):
     groups, current = [], None
     for block in page.blocks.values():
         heading = block['heading']
@@ -54,17 +54,73 @@ def instruction_groups(page):
             groups.append(current)
             if numbered[1]:
                 current.append(block)
-        elif current is not None and block['kind'] == 'paragraph':
-            if current and current[-1]['heading'] != heading:
+        elif block['kind'] == 'paragraph':
+            if current is not None and (not current or current[-1]['heading'] == heading):
+                current.append(block)
+            elif include_unnumbered:
+                groups.append([block])
                 current = None
             else:
-                current.append(block)
+                current = None
     return [group for group in groups if group]
 
 
 def _comparison(text):
     text = ''.join(c for c in unicodedata.normalize('NFKD', text.casefold()) if not unicodedata.combining(c))
     return re.sub(r'\W+', ' ', text).strip()
+
+
+_CONTEXT_WORDS = set('a an the it them this these or and to of for in on with then now add use well make cook recipe step until if as is be you your will should'.split())
+_APPLIANCES = re.compile(r'\b(?:instant pot|air[ -]fryer|pressure cooker|microwave|oven)\b', re.I)
+_BRANCH = re.compile(r'\b(?:recipe|method|option)\s*([2-9])\b', re.I)
+
+
+def same_method(label, method, text=''):
+    """Check explicit source section labels before matching nearby instructions."""
+    name = method.method_name or ''
+    if any(number not in _BRANCH.findall(name) for number in _BRANCH.findall(label)):
+        return False
+    appliances = {key.replace('-', ' ') for key in _APPLIANCES.findall(label.casefold())}
+    expected = name.casefold().replace('-', ' ')
+    if method.method_id != 'primary' and not (
+            appliances & set(_APPLIANCES.findall(expected))
+            or (name and name.casefold() in label.casefold())):
+        return False
+    return not appliances or any(tool in expected or tool in text.casefold().replace('-', ' ') for tool in appliances)
+
+
+def local_match(text, candidates):
+    """Match one nearby passage to one step. Generic or tied matches abstain."""
+    text = _comparison(re.sub(r'^\s*\d+[.)]\s*', '', text))
+    words = set(text.split()) - _CONTEXT_WORDS
+    if len(words) < 2:
+        return None
+    scores = []
+    for step, passages in candidates:
+        best = 0.
+        for passage in passages:
+            action = _comparison(passage)
+            tokens = set(action.split()) - _CONTEXT_WORDS
+            overlap = words & tokens
+            if len(overlap) < 2:
+                continue
+            if text == action or (len(words) >= 3 and f' {text} ' in f' {action} '):
+                best = 1.
+                break
+            coverage = len(overlap) / min(len(words), len(tokens))
+            precision = len(overlap) / max(len(words), len(tokens))
+            score = .60 * coverage + .25 * precision + .15 * SequenceMatcher(None, text, action).ratio()
+            best = max(best, score)
+        scores.append((best, step.step_id))
+    scores.sort(reverse=True)
+    if scores and scores[0][0] >= .68 and (len(scores) == 1 or scores[0][0] - scores[1][0] >= .09):
+        return scores[0][1]
+    return None
+
+
+def article_ref(source, block):
+    return SourceReference(url=source + ('#' + block['anchor'] if block['anchor'] else ''),
+                           block_id=block['id'], heading=block['heading'] or None, quote=block['text'])
 
 
 def enrich_method(method, page):
@@ -97,8 +153,7 @@ def enrich_method(method, page):
             correcting = False
             for block in group:
                 text = block['text']
-                refs.append(SourceReference(url=method.metadata.source + ('#'+block['anchor'] if block['anchor'] else ''),
-                                            block_id=block['id'], heading=block['heading'], quote=text))
+                refs.append(article_ref(method.metadata.source, block))
                 if actions and CORRECTION.search(text) and COOKING_PROBLEM.search(text):
                     correcting = True
                 if correcting:

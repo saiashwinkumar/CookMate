@@ -45,6 +45,7 @@ export type Instruction = {
   equipment?: string[]
   source_instruction_refs?: SourceInstruction[]
   article_sources?: SourceReference[]
+  quantity_hint_ids?: number[]
 }
 export type SourceInstruction = { position: number; quote: string }
 export type SourceReference = {
@@ -164,6 +165,7 @@ export type Cooking = {
   active_steps: number[]
   available_steps: number[]
   glossary?: { term: string; definition: string }[]
+  suggested_questions?: string[]
   step_assistance?: {
     portion_adjusted?: boolean
     source_tips?: string[]

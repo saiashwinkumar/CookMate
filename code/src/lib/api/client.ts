@@ -77,7 +77,8 @@ const instruction = (v: unknown): v is Recipe['instructions'][number] =>
   (v.equipment === undefined || array(v.equipment, str)) &&
   (v.source_instruction_refs === undefined ||
     array(v.source_instruction_refs, sourceInstruction)) &&
-  (v.article_sources === undefined || array(v.article_sources, sourceReference))
+  (v.article_sources === undefined || array(v.article_sources, sourceReference)) &&
+  (v.quantity_hint_ids === undefined || array(v.quantity_hint_ids, int))
 const equipment = (v: unknown): v is Recipe['equipment'][number] =>
   object(v) &&
   str(v.name) &&
@@ -241,6 +242,7 @@ const cooking = (v: unknown): v is NonNullable<Session['cooking']> => {
       !v.glossary.every((term: unknown) => object(term) && str(term.term) && str(term.definition)))
   )
     return false
+  if (v.suggested_questions !== undefined && !array(v.suggested_questions, str)) return false
   const assistance = v.step_assistance
   if (
     assistance !== undefined &&

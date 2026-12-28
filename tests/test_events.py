@@ -215,10 +215,10 @@ def test_cooking_graph_question_and_recovery_approval():
     state = _cooking_state()
     base = state["cooking_session"]
     question = "What does simmering mean?"
-    issue = "How do I prevent lumps in gravy?"
+    issue = "My gravy has lumps. How can I fix this?"
     with (
         catalog_snapshot() as catalog,
-        replay_queries(),
+        replay_queries(aliases={issue: "How do I prevent lumps in gravy?"}),
         patch("src.agents.review.AgentTools._chat") as chat,
     ):
         chat.return_value = json.dumps(cooking_answer)
@@ -230,7 +230,8 @@ def test_cooking_graph_question_and_recovery_approval():
         assert context["recipe"]["servings"] == "4"
         assert context["ingredients"][0]["quantity"] == "300"
         assert answer["cooking_session"]["completed_steps"] == []
-        chat.side_effect = [json.dumps({"intent": "problem"}), json.dumps(recovery_assessment)]
+        chat.side_effect = [json.dumps({"intent": "problem", "explicit_request": "How can I fix this?"}),
+                            json.dumps({**recovery_assessment, "uncertainty": "low"})]
         waiting = cook(answer, "user_message", client=catalog.client, message=issue)
         assert waiting["response"]["type"] == "recovery_proposal"
         proposal = waiting["pending_proposal"]
@@ -284,10 +285,12 @@ def test_cooking_graph_unsupported_recovery_and_service_failure():
     with (
         catalog_snapshot() as catalog,
         patch("src.workflows.events.search", side_effect=ConnectionError),
+        patch("src.agents.review.AgentTools._chat", return_value=json.dumps({"answer": "Tadka is tempering spices.", "source_numbers": []})),
     ):
         failed = cook(state, "question", message="What is tadka?", client=catalog.client)
-        assert failed["response"]["type"] == "error"
-        assert failed["cooking_session"] == state["cooking_session"]
+        assert failed["response"]["type"] == "text"
+        assert failed["response"]["message"] == "Tadka is tempering spices."
+        assert "complete_step" in failed["response"]["available_actions"]
 
 
 def test_cooking_controls_and_pan_hazard():

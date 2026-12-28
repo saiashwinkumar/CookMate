@@ -40,6 +40,7 @@ from src.tools.consistency import step_has_measure
 from src.tools.history import export_history, restore_history
 from src.tools.ingredients import _ingredient, get_affected_steps
 from src.tools.scheduling import cooking_schedule
+from src.tools.step_questions import CHECK_QUESTION, PREP_QUESTION, faq_reply, publisher_faqs
 from src.tools.validation import check_restrictions, unsafe_change
 from src.utils.clock import _now
 from src.workflows.state import (
@@ -48,12 +49,28 @@ from src.workflows.state import (
     conversational_message,
     plan_adaptation,
     render_response,
-    unanswered_question,
+    blocking_request,
 )
 
 
 class EventError(ValueError):
     """A rejected action with a message intended for the cook."""
+
+
+def _explicit_chat_request(message: str, quote: str | None) -> bool:
+    if not quote or not quote.strip():
+        return False
+    request = quote.strip()
+    # Require a whole request so fragments such as "change the recipe" taken
+    # from "Would that change the recipe?" cannot supply consent.
+    sentences = re.split(r"(?<=[.!?])\s+|\n+", message.strip())
+    if request != message.strip() and request not in sentences:
+        return False
+    return not re.search(
+        r"(?:^|[,:]\s*)(?:(?:can|could|should|may) (?:i|we)\b|"
+        r"would (?!you\b)|(?:is|was) (?:it|that|this) (?:fine|ok(?:ay)?|safe)\b)",
+        request, re.I,
+    )
 
 
 def require(condition: object, message: str) -> None:
@@ -110,7 +127,7 @@ def validate_event(s: CookMateState, raw: dict) -> tuple[UserEvent, SessionPhase
     if name == "end_session":
         return e, ENDED
     proposal = s["pending_proposal"]
-    pending = s["pending_request"] is not None or proposal is not None
+    pending = blocking_request(s) is not None or proposal is not None
     if pending:
         require(
             name
@@ -350,21 +367,46 @@ def _cooking_event(s: CookingState, runtime: Runtime[CookingContext]) -> dict:
             "decision": {"intent": "waiting"},
             **_reply("text", message),
         }
+    if action in {"user_message", "question"}:
+        message = event.payload["message"]
+        catalog = runtime.context.catalog if runtime.context else None
+        if reply := faq_reply(publisher_faqs(catalog, session.recipe_id), message):
+            answer, sources = reply
+            return {**update, "session": session, "route": "save_turn",
+                    **_reply("text", answer, {"sources": sources})}
+        if message in {PREP_QUESTION, CHECK_QUESTION}:
+            return {**update, "session": session, "route": _COOKING_ROUTES["question"],
+                    "decision": {"intent": "question"}}
     if action == "user_message":
-        context = conversation_context(s, session.recipe, event.payload["message"])
+        message = event.payload["message"]
+        context = conversation_context(s, session.recipe, message)
         context["schedule"] = _schedule(s, session, runtime)
-        intent = AgentTools().cooking_intent(context)
+        try:
+            intent = AgentTools().cooking_intent(context)
+        except ValueError:
+            return {**update, "session": session, "route": _COOKING_ROUTES["question"]}
         decision = intent.model_dump(exclude={"answer", "estimate"})
+        change = intent.intent in CHANGE_INTENTS
+        recovery = intent.intent in {"problem", "recovery"}
+        if change or recovery:
+            explicit = _explicit_chat_request(message, intent.explicit_request)
+            reviewing_edit = change and pending.get("kind") == "adaptation"
+            actionable = (intent.answerable and explicit and (not pending or reviewing_edit)
+                          and session.status == "in_progress"
+                          and session.current_step in session.active_steps)
+            if not actionable:
+                return {**update, "session": session, "route": _COOKING_ROUTES["question"],
+                        "decision": {"intent": "question"}}
         if not intent.answerable:
             message = intent.answer or 'I need more information to answer that reliably. Could you clarify the ingredient or step?'
             return {**update, 'session': session, 'route': 'save_turn', 'decision': decision,
-                    **_reply('text', message, pending_request=unanswered_question(message))}
-        if intent.intent in CHANGE_INTENTS:
+                    **_reply('text', message)}
+        if change:
             action = "adaptation"
-        elif intent.intent in {"problem", "recovery"}:
+        elif recovery:
             action = "problem"
         elif (
-            intent.intent in {"question", "approval", "rejection", "clarify"}
+            intent.intent in {"approval", "rejection", "clarify"}
             or not intent.needs_retrieval
         ):
             answer = intent.answer
@@ -374,7 +416,7 @@ def _cooking_event(s: CookingState, runtime: Runtime[CookingContext]) -> dict:
                     if pending
                     else "There’s no change awaiting approval."
                 )
-            if answer or intent.estimate or intent.intent != "question":
+            if answer or intent.estimate:
                 message, advice = _amount_advice(
                     session,
                     answer,
@@ -389,7 +431,6 @@ def _cooking_event(s: CookingState, runtime: Runtime[CookingContext]) -> dict:
                         "clarification" if intent.intent == "clarify" else "text",
                         message,
                         advice,
-                        **({'pending_request': unanswered_question(message)} if intent.intent == 'clarify' else {}),
                     ),
                 }
             action = "question"
@@ -490,9 +531,16 @@ def _manage_timer(s: CookingState, runtime: Runtime[CookingContext]) -> dict:
 
 
 def _retrieve_knowledge(s: CookingState, runtime: Runtime[CookingContext]) -> dict:
+    if s["payload"]["message"] in {PREP_QUESTION, CHECK_QUESTION}:
+        return {"sources": []}
     db = runtime.context.client if runtime.context else None
-    with nullcontext(db) if db is not None else closing(open_client()) as client:
-        hits = search(client, settings.CULINARY_COLLECTION, s["payload"]["message"])
+    try:
+        with nullcontext(db) if db is not None else closing(open_client()) as client:
+            if not client.collection_exists(settings.CULINARY_COLLECTION):
+                return {"sources": []}
+            hits = search(client, settings.CULINARY_COLLECTION, s["payload"]["message"])
+    except (ValueError, ConnectionError, httpx.HTTPError, ollama.ResponseError, RuntimeError):
+        return {"sources": []}
     sources = [
         {
             "number": i,
@@ -507,7 +555,8 @@ def _retrieve_knowledge(s: CookingState, runtime: Runtime[CookingContext]) -> di
     return {"sources": sources}
 
 
-def _guidance(s: CookingState, runtime: Runtime[CookingContext], *, recovery: bool) -> dict:
+def _guidance(s: CookingState, runtime: Runtime[CookingContext], *, recovery: bool,
+              revision_feedback: str | None = None) -> dict:
     session = s["session"]
     recipe = session.recipe
     current = sessions.get_current_step(session)
@@ -542,15 +591,28 @@ def _guidance(s: CookingState, runtime: Runtime[CookingContext], *, recovery: bo
         "recent_messages": session.conversation_history[-settings.RECENT_MESSAGES :],
         "sources": s["sources"],
     }
+    if revision_feedback:
+        context["revision_feedback"] = revision_feedback
+    if current and context["message"] in {PREP_QUESTION, CHECK_QUESTION}:
+        context["suggestion_focus"] = "mise_en_place" if context["message"] == PREP_QUESTION else "observable_cues"
+        context["nearby_steps"] = [
+            step for step in context["nearby_steps"] if step["step_id"] in session.completed_steps
+        ]
+        context["prerequisites"] = [
+            {"completed": step.step_id in session.completed_steps, **step.model_dump(exclude_none=True)}
+            for step in recipe.instructions if step.step_id in current.dependencies
+        ]
+        for key in ("schedule", "tasks", "advisory_enrichment"):
+            context.pop(key)
     return AgentTools().cooking_guidance(context, recovery=recovery)
 
 
-def _answer_question(s: CookingState, runtime: Runtime[CookingContext]) -> dict:
-    answer = _guidance(s, runtime, recovery=False)
+def _answer_question(s: CookingState, runtime: Runtime[CookingContext], *,
+                     revision_feedback: str | None = None) -> dict:
+    answer = _guidance(s, runtime, recovery=False, revision_feedback=revision_feedback)
     estimate = StartingAmount.model_validate(answer["estimate"]) if answer.get("estimate") else None
     message, advice = _amount_advice(s["session"], answer["answer"], estimate)
-    return _reply("text", message, {"sources": answer["sources"], **advice},
-                  **({'pending_request': unanswered_question(message)} if not answer.get('answerable', True) else {}))
+    return _reply("text", message, {"sources": answer["sources"], **advice})
 
 
 def _evaluate_recovery(s: CookingState, runtime: Runtime[CookingContext]) -> dict:
@@ -558,15 +620,26 @@ def _evaluate_recovery(s: CookingState, runtime: Runtime[CookingContext]) -> dic
         evidence = _retrieve_knowledge(s, runtime)
     except (ConnectionError, httpx.HTTPError, ollama.ResponseError):
         evidence = {"sources": []}
-    assessment = _guidance({**s, **evidence}, runtime, recovery=True)
-    if unsafe_change(" ".join([*assessment["options"], assessment["reason"]])) or any(
+    context = {**s, **evidence}
+    try:
+        assessment = _guidance(context, runtime, recovery=True)
+    except (ValueError, ConnectionError, httpx.HTTPError, ollama.ResponseError):
+        if s["event"] != "user_message":
+            raise
+        assessment = {"options": [], "reason": "I couldn’t validate a recovery for this step."}
+    unsafe = unsafe_change(" ".join([*assessment["options"], assessment["reason"]])) or any(
         re.search(
             r"\b(?:unmix|uncook|unfry|undo the addition|remove (?:the )?(?:dissolved|mixed.in|already added))\b",
             option,
             re.I,
         )
         for option in assessment["options"]
-    ):
+    )
+    if s["event"] == "user_message" and (unsafe or not assessment["options"] or assessment.get("uncertainty") != "low"):
+        feedback = ("A safe recovery could not be validated. Do not suggest undoing physical work."
+                    if unsafe else assessment["reason"])
+        return {**_answer_question(context, runtime, revision_feedback=feedback), "route": "save_turn"}
+    if unsafe:
         return _reply(
             "clarification",
             "What have you already added, and what can still be adjusted?",
@@ -608,13 +681,33 @@ def _request_approval(s: CookingState) -> dict:
 def _assess_adaptation(s: CookingState, runtime: Runtime[CookingContext]) -> dict:
     context = runtime.context or CookingContext()
     catalog = context.catalog or RecipeCatalog(recipes={}, client=context.client)
-    return plan_adaptation(s, catalog, s["payload"]["message"])
+    try:
+        result = plan_adaptation(s, catalog, s["payload"]["message"])
+    except (ValueError, ConnectionError, httpx.HTTPError, ollama.ResponseError):
+        result = _reply("text", "I couldn’t validate a change to the remaining steps.")
+    response = result["response"]
+    if result.get("pending_proposal"):
+        return {key: result[key] for key in ("pending_proposal", "pending_request", "response", "decision")}
+    if response["data"].get("severity") == "warning":
+        return {"response": response, "decision": result.get("decision")}
+    # A failed preview must not change constraints or leave a request to resolve.
+    feedback = response["message"]
+    try:
+        evidence = _retrieve_knowledge(s, runtime)
+        reply = _answer_question({**s, **evidence}, runtime, revision_feedback=feedback)
+    except (ValueError, ConnectionError, httpx.HTTPError, ollama.ResponseError):
+        reply = _reply("text", feedback)
+    return {**reply, "decision": result.get("decision", s["decision"])}
 
 
 def _resolve_recovery(s: CookingState) -> dict:
     if (s["pending_proposal"] or s["pending_request"] or {}).get("kind") == "adaptation":
         if s["event"] == "accept_proposal":
-            return commit_adaptation(s)
+            try:
+                return commit_adaptation(s)
+            except ValueError:
+                return _reply("text", "That revision no longer fits this session. You can continue with your current steps.",
+                              pending_proposal=None, pending_request=None)
         return _reply(
             "cooking_tasks", "Recipe unchanged.", pending_proposal=None, pending_request=None
         )
@@ -740,10 +833,16 @@ def cook(
     **payload,
 ) -> CookMateState:
     """Run one validated turn. Keep the returned state for the next cooking event."""
-    inputs = {**state, "event": event, "payload": payload}
+    inputs = {**state, "pending_request": blocking_request(state), "event": event, "payload": payload}
     try:
         return build_cooking_graph().invoke(inputs, context=CookingContext(client, now, catalog))
     except (ConnectionError, httpx.HTTPError, ollama.ResponseError):
+        if event in {"user_message", "question", "problem"}:
+            session = sessions.restore_cooking_session(inputs["cooking_session"])
+            failed = {**inputs, "session": session, "decision": None, "tool_results": [],
+                      **_reply("text", "Cooking help is unavailable right now. You can keep cooking or retry your question.")}
+            return {**inputs, **_save_turn(failed, Runtime(context=CookingContext(client, now, catalog))),
+                    "decision": None, "tool_results": []}
         failed = {
             **inputs,
             "decision": None,

@@ -130,9 +130,10 @@ def test_http_journey_and_failure_isolation(tmp_path, caplog):
         with patch('src.agents.review.AgentTools._chat', side_effect=ConnectionError('private-provider-detail')):
             response = client.post(uri + '/events', headers={'Idempotency-Key': 'failed-model', 'X-Expected-Revision': str(view['revision'])},
                                    json={'event': 'user_message', 'payload': {'message': 'private-user-message'}})
-        assert response.json()['response']['type'] == 'error'
+        assert response.json()['response']['type'] == 'text'
         view = response.json()
         assert view['recipe'] == before['recipe'] and view['cooking'] == before['cooking']
+        assert 'complete_step' in view['response']['available_actions']
         while view['phase'] == 'cooking':
             active = view['cooking']['active_steps']
             available = view['cooking']['available_steps']

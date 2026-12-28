@@ -39,12 +39,15 @@ def recorded_review() -> dict:
 
 
 @contextmanager
-def replay_queries():
+def replay_queries(*, aliases=None):
     """Supply recorded vectors only at the query embedding boundary."""
     with np.load(RECORDINGS / "query_vectors.npz", allow_pickle=False) as data:
         vectors = dict(zip(data["queries"].tolist(), data["vectors"].tolist(), strict=True))
 
     def get_vector(query: str) -> list[float]:
+        prefix, separator, message = query.rpartition("\nQuery: ")
+        if separator and aliases and message in aliases:
+            query = prefix + separator + aliases[message]
         if query not in vectors:
             raise ValueError(f"No recorded vector for {query!r}. Use live embeddings.")
         return vectors[query]
